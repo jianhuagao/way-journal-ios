@@ -58,8 +58,25 @@ extension View {
 
 private struct JournalBackground: View {
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(BackgroundStore.self) private var background
 
   var body: some View {
+    if let image = background.image {
+      // Fixed to the screen: page content scrolls over it.
+      Image(uiImage: image)
+        .resizable()
+        .scaledToFill()
+        .overlay {
+          (colorScheme == .dark ? Color.black : Color.white)
+            .opacity(background.dimming)
+        }
+        .clipped()
+    } else {
+      gradient
+    }
+  }
+
+  private var gradient: some View {
     LinearGradient(
       colors: colorScheme == .dark
         ? [

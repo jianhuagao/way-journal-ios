@@ -1,9 +1,11 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
   @Environment(JournalStore.self) private var journal
+  @Environment(BackgroundStore.self) private var background
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var carNameText = ""
@@ -17,6 +19,7 @@ struct SettingsView: View {
   @State private var isExporterPresented = false
   @State private var importError: String?
   @State private var shareURL: URL?
+  @State private var backgroundPickerItem: PhotosPickerItem?
 
   private var data: WayJournalData { journal.data }
 
@@ -25,6 +28,7 @@ struct SettingsView: View {
       ScrollView {
         VStack(spacing: Design.cardSpacing) {
           vehiclesCard
+          appearanceCard
           currentVehicleCard
           dataCard
           aboutCard
@@ -43,6 +47,20 @@ struct SettingsView: View {
       .onChange(of: journal.store) { _, _ in
         carNameText = data.settings.carName
         refreshShareFile()
+      }
+      .onChange(of: backgroundPickerItem) { _, item in
+        guard let item else { return }
+        Task {
+          if let data = try? await item.loadTransferable(
+            type: Data.self),
+            background.setImage(from: data)
+          {
+            journal.showNotice("背景图已更新。")
+          } else {
+            journal.showNotice("这张图片无法用作背景图。")
+          }
+          backgroundPickerItem = nil
+        }
       }
       .sheet(isPresented: $isAddVehiclePresented) {
         AddVehicleSheet()
@@ -96,6 +114,76 @@ struct SettingsView: View {
         Text("这辆车的全部行程和加油记录都会一并删除，且无法撤销。")
       }
     }
+  }
+
+  // MARK: Appearance
+
+  private var appearanceCard: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      SectionTitle(title: "外观", systemImage: "photo")
+      if let image = background.image {
+        Image(uiImage: image)
+          .resizable()
+          .scaledToFill()
+          .frame(height: 140)
+          .frame(maxWidth: .infinity)
+          .clipShape(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+          )
+          .accessibilityLabel("当前背景图预览")
+      }
+      Text(
+        background.hasImage
+          ? "背景图固定在所有页面后方，不随页面滚动。"
+          : "选择一张图片作为所有页面的固定背景，不随页面滚动。"
+      )
+      .font(.footnote)
+      .foregroundStyle(.secondary)
+
+      if background.hasImage {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("遮罩强度")
+              .font(.subheadline)
+            Spacer()
+            Text("\(Int(background.dimming * 100))%")
+              .font(.subheadline.monospacedDigit())
+              .foregroundStyle(.secondary)
+          }
+          Slider(value: Bindable(background).dimming, in: 0...0.8)
+            .accessibilityLabel("背景图遮罩强度")
+        }
+      }
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
+        spacing: 12
+      ) {
+        PhotosPicker(
+          selection: $backgroundPickerItem, matching: .images
+        ) {
+          Label(
+            background.hasImage ? "更换背景图" : "选择背景图",
+            systemImage: "photo.badge.plus"
+          )
+          .font(.subheadline.weight(.medium))
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .background(
+            .thinMaterial,
+            in: RoundedRectangle(
+              cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(PressableButtonStyle())
+        if background.hasImage {
+          actionButton(title: "移除背景图", systemImage: "trash") {
+            background.clearImage()
+            journal.showNotice("背景图已移除。")
+          }
+        }
+      }
+    }
+    .padding(20)
+    .cardSurface()
   }
 
   // MARK: Vehicles
@@ -500,6 +588,7 @@ struct JSONExportDocument: FileDocument {
 
 struct AddVehicleSheet: View {
   @Environment(JournalStore.self) private var journal
+  @Environment(BackgroundStore.self) private var background
   @Environment(\.dismiss) private var dismiss
 
   @State private var carName = ""

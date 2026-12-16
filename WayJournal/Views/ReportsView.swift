@@ -418,7 +418,7 @@ private struct ConsumptionChart: View {
     .chartXAxis {
       AxisMarks(values: .automatic(desiredCount: 5)) { _ in
         AxisGridLine()
-        AxisValueLabel(format: .dateTime.month().day())
+        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
       }
     }
     .frame(height: 240)
@@ -504,7 +504,7 @@ private struct CostChart: View {
     .chartXAxis {
       AxisMarks(values: .automatic(desiredCount: 5)) { _ in
         AxisGridLine()
-        AxisValueLabel(format: .dateTime.month().day())
+        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
       }
     }
     .frame(height: 220)
@@ -575,7 +575,7 @@ private struct RecentDistributionChart: View {
     .chartXAxis {
       AxisMarks(values: .automatic(desiredCount: 5)) { _ in
         AxisGridLine()
-        AxisValueLabel(format: .dateTime.month().day())
+        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
       }
     }
     .frame(height: 220)
@@ -659,7 +659,7 @@ private struct FuelChart: View {
     .chartXAxis {
       AxisMarks(values: .automatic(desiredCount: 5)) { _ in
         AxisGridLine()
-        AxisValueLabel(format: .dateTime.month().day())
+        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
       }
     }
     .frame(height: 220)
