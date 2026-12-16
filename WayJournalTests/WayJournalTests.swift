@@ -142,8 +142,10 @@ private let initialTrip = TripRecord(
 }
 
 @Test func deleteOnlyLatest() throws {
-  var data = WayJournalData(
-    settings: settings(), trips: [initialTrip], fuelRecords: [])
+  // The baseline trip is only recognised (and protected from
+  // deletion while other trips exist) when settings carry the
+  // matching initial snapshot, as makeInitialData provides.
+  var data = try makeInitialData()
   let input = StoreOperations.TripInput(
     date: date("2026-01-10T08:00:00Z"), odometer: 10500,
     fuelRemaining: 5, tripConsumption: nil, fuelPreference: .liters,
