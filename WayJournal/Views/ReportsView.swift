@@ -27,19 +27,15 @@ struct ReportsView: View {
 
   private var orderedTrips: [TripRecord] {
     Statistics.filterTrips(
-      visibleTrips.sorted {
-        ISODate.timeInterval($0.date)
-          < ISODate.timeInterval($1.date)
-      },
+      Statistics.sortByDateAscending(
+        visibleTrips, date: \.date, createdAt: \.createdAt),
       range: range)
   }
 
   private var orderedFuelRecords: [FuelRecord] {
     Statistics.filterFuelRecords(
-      data.fuelRecords.sorted {
-        ISODate.timeInterval($0.date)
-          < ISODate.timeInterval($1.date)
-      },
+      Statistics.sortByDateAscending(
+        data.fuelRecords, date: \.date, createdAt: \.createdAt),
       range: range)
   }
 

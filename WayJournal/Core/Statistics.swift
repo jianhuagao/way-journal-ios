@@ -41,13 +41,40 @@ enum Statistics {
   static func sortByDateDescending<T>(
     _ items: [T], date: (T) -> String, createdAt: (T) -> String
   ) -> [T] {
-    items.sorted { lhs, rhs in
-      let lhsDate = ISODate.timeInterval(date(lhs))
-      let rhsDate = ISODate.timeInterval(date(rhs))
-      if lhsDate != rhsDate { return lhsDate > rhsDate }
-      return ISODate.timeInterval(createdAt(lhs))
-        > ISODate.timeInterval(createdAt(rhs))
-    }
+    // Parse each date once up front. Parsing inside the comparator
+    // re-parses the same strings O(n log n) times and was the main
+    // cause of multi-second view-body evaluations.
+    items
+      .map {
+        (
+          item: $0,
+          date: ISODate.timeInterval(date($0)),
+          createdAt: ISODate.timeInterval(createdAt($0))
+        )
+      }
+      .sorted { lhs, rhs in
+        if lhs.date != rhs.date { return lhs.date > rhs.date }
+        return lhs.createdAt > rhs.createdAt
+      }
+      .map(\.item)
+  }
+
+  static func sortByDateAscending<T>(
+    _ items: [T], date: (T) -> String, createdAt: (T) -> String
+  ) -> [T] {
+    items
+      .map {
+        (
+          item: $0,
+          date: ISODate.timeInterval(date($0)),
+          createdAt: ISODate.timeInterval(createdAt($0))
+        )
+      }
+      .sorted { lhs, rhs in
+        if lhs.date != rhs.date { return lhs.date < rhs.date }
+        return lhs.createdAt < rhs.createdAt
+      }
+      .map(\.item)
   }
 
   static func sortedTripsDescending(_ trips: [TripRecord]) -> [TripRecord] {
@@ -195,37 +222,56 @@ enum Statistics {
   static func consumptionAnomalyText(
     trip: TripRecord, trips: [TripRecord]
   ) -> String? {
-    guard trip.distance > 0 else { return nil }
+    consumptionAnomalyTexts(trips: trips)[trip.id]
+  }
+
+  /// Anomaly text for every trip, computed with a single sort.
+  /// Calling the per-trip variant in a list row re-sorts all trips
+  /// for every row.
+  static func consumptionAnomalyTexts(
+    trips: [TripRecord]
+  ) -> [String: String] {
     let ordered = sortedTripsDescending(
       trips.filter { $0.distance > 0 })
-    guard let index = ordered.firstIndex(where: { $0.id == trip.id })
-    else { return nil }
-    let reference = tripStats(
-      Array(ordered.dropFirst(index + 1).prefix(10)))
-    guard reference.averageConsumption > 0,
-      trip.fuelConsumption > reference.averageConsumption * 1.25
-    else { return nil }
-    let delta = Format.deltaPercentText(
-      trip.fuelConsumption / reference.averageConsumption - 1)
-    return "油耗高于近 \(reference.count) 次 \(delta)"
+    var texts: [String: String] = [:]
+    for (index, trip) in ordered.enumerated() {
+      let reference = tripStats(
+        Array(ordered.dropFirst(index + 1).prefix(10)))
+      guard reference.averageConsumption > 0,
+        trip.fuelConsumption > reference.averageConsumption * 1.25
+      else { continue }
+      let delta = Format.deltaPercentText(
+        trip.fuelConsumption / reference.averageConsumption - 1)
+      texts[trip.id] = "油耗高于近 \(reference.count) 次 \(delta)"
+    }
+    return texts
   }
 
   static func fuelPriceAnomalyText(
     record: FuelRecord, records: [FuelRecord]
   ) -> String? {
+    fuelPriceAnomalyTexts(records: records)[record.id]
+  }
+
+  static func fuelPriceAnomalyTexts(
+    records: [FuelRecord]
+  ) -> [String: String] {
     let ordered = sortedFuelDescending(records)
-    guard let index = ordered.firstIndex(where: { $0.id == record.id })
-    else { return nil }
-    let reference = Array(ordered.dropFirst(index + 1).prefix(10))
-    guard !reference.isEmpty else { return nil }
-    let averagePrice =
-      reference.reduce(0) { $0 + $1.pricePerLiter }
-      / Double(reference.count)
-    guard averagePrice > 0, record.pricePerLiter > averagePrice * 1.15
-    else { return nil }
-    let delta = Format.deltaPercentText(
-      record.pricePerLiter / averagePrice - 1)
-    return "油价高于近 \(reference.count) 次 \(delta)"
+    var texts: [String: String] = [:]
+    for (index, record) in ordered.enumerated() {
+      let reference = Array(ordered.dropFirst(index + 1).prefix(10))
+      guard !reference.isEmpty else { continue }
+      let averagePrice =
+        reference.reduce(0) { $0 + $1.pricePerLiter }
+        / Double(reference.count)
+      guard averagePrice > 0,
+        record.pricePerLiter > averagePrice * 1.15
+      else { continue }
+      let delta = Format.deltaPercentText(
+        record.pricePerLiter / averagePrice - 1)
+      texts[record.id] = "油价高于近 \(reference.count) 次 \(delta)"
+    }
+    return texts
   }
 
   static func daysSince(isoString: String, now: Date = Date()) -> Int {

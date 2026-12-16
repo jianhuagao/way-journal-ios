@@ -154,10 +154,21 @@ enum Format {
     return String(format: "%.\(places)f", value)
   }
 
+  // DateFormatter creation is expensive and these helpers run per row
+  // inside view bodies, so cache one formatter per pattern.
+  private static let formatterLock = NSLock()
+  nonisolated(unsafe) private static var formatterCache: [String: DateFormatter] = [:]
+
   private static func formatter(_ pattern: String) -> DateFormatter {
+    formatterLock.lock()
+    defer { formatterLock.unlock() }
+    if let cached = formatterCache[pattern] {
+      return cached
+    }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = pattern
+    formatterCache[pattern] = formatter
     return formatter
   }
 }

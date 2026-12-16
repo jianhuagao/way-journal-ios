@@ -201,3 +201,32 @@ private let initialTrip = TripRecord(
   #expect(Format.fuelConsumption(6) == "6.00 L/100km")
   #expect(Format.parseNumber(" 6,5 ") == 6.5)
 }
+
+@Test func isoDateFastParser() {
+  // Web shape with fractional seconds and Z.
+  let web = ISODate.parse("2026-06-01T01:55:08.000Z")
+  #expect(web != nil)
+  #expect(ISODate.string(from: web!) == "2026-06-01T01:55:08.000Z")
+  // Without fractional seconds.
+  #expect(
+    ISODate.parse("2026-06-01T01:55:08Z")?.timeIntervalSince1970
+      == web?.timeIntervalSince1970)
+  // Numeric offsets describe the same instant.
+  #expect(
+    ISODate.parse("2026-06-01T09:55:08.000+08:00")?
+      .timeIntervalSince1970 == web?.timeIntervalSince1970)
+  #expect(
+    ISODate.parse("2026-05-31T20:55:08-05:00")?
+      .timeIntervalSince1970 == web?.timeIntervalSince1970)
+  // Leap day valid, impossible dates rejected.
+  #expect(ISODate.parse("2028-02-29T00:00:00Z") != nil)
+  #expect(ISODate.parse("2026-02-30T00:00:00Z") == nil)
+  #expect(ISODate.parse("not a date") == nil)
+  // Round-trip through string form.
+  let date = Date(timeIntervalSince1970: 1_780_000_000.123)
+  #expect(
+    abs(
+      (ISODate.parse(ISODate.string(from: date))?
+        .timeIntervalSince1970 ?? 0)
+        - date.timeIntervalSince1970) < 0.001)
+}

@@ -137,13 +137,14 @@ struct HistoryView: View {
         .padding(16)
       }
     } else {
+      let anomalies = Statistics.consumptionAnomalyTexts(trips: trips)
       List {
         ForEach(
           Statistics.groupHistory(trips, date: \.date)
         ) { group in
           Section(group.title) {
             ForEach(group.records) { trip in
-              tripRow(trip)
+              tripRow(trip, anomaly: anomalies[trip.id])
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .swipeActions(edge: .leading) {
@@ -172,7 +173,7 @@ struct HistoryView: View {
     }
   }
 
-  private func tripRow(_ trip: TripRecord) -> some View {
+  private func tripRow(_ trip: TripRecord, anomaly: String?) -> some View {
     let isLatest = trip.id == latestTrip?.id
     let isExpanded = expandedIDs.contains(trip.id)
     return VStack(alignment: .leading, spacing: 10) {
@@ -218,9 +219,7 @@ struct HistoryView: View {
         summaryText("花费 \(Format.money(trip.cost))")
       }
 
-      if let anomaly = Statistics.consumptionAnomalyText(
-        trip: trip, trips: visibleTrips)
-      {
+      if let anomaly {
         StatusPill(label: anomaly, tint: .orange)
       }
 
@@ -266,13 +265,14 @@ struct HistoryView: View {
         .padding(16)
       }
     } else {
+      let anomalies = Statistics.fuelPriceAnomalyTexts(records: records)
       List {
         ForEach(
           Statistics.groupHistory(records, date: \.date)
         ) { group in
           Section(group.title) {
             ForEach(group.records) { record in
-              fuelRow(record)
+              fuelRow(record, anomaly: anomalies[record.id])
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .swipeActions(edge: .leading) {
@@ -303,7 +303,7 @@ struct HistoryView: View {
     }
   }
 
-  private func fuelRow(_ record: FuelRecord) -> some View {
+  private func fuelRow(_ record: FuelRecord, anomaly: String?) -> some View {
     let isLatest = record.id == latestFuel?.id
     let isExpanded = expandedIDs.contains(record.id)
     return VStack(alignment: .leading, spacing: 10) {
@@ -348,9 +348,7 @@ struct HistoryView: View {
         summaryText("油价 \(Format.fuelPrice(record.pricePerLiter))")
       }
 
-      if let anomaly = Statistics.fuelPriceAnomalyText(
-        record: record, records: sortedFuel)
-      {
+      if let anomaly {
         StatusPill(label: anomaly, tint: .orange)
       }
 
