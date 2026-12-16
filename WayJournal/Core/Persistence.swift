@@ -25,6 +25,21 @@ struct JournalPersistence: Sendable {
     directory.appendingPathComponent("store.backup.json")
   }
 
+  var preSyncBackupURL: URL {
+    directory.appendingPathComponent("store.pre-sync-backup.json")
+  }
+
+  /// Snapshot the current local store before a sync pull/merge
+  /// replaces it, so sync can never be the thing that loses data.
+  func savePreSyncBackup(_ store: WayJournalStore) {
+    guard let data = try? JournalJSON.encodeStore(store) else {
+      return
+    }
+    try? FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: true)
+    try? data.write(to: preSyncBackupURL, options: [.atomic])
+  }
+
   enum LoadOutcome: Equatable, Sendable {
     case loaded
     case freshInstall

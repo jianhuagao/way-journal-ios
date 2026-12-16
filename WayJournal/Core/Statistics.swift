@@ -81,6 +81,16 @@ enum Statistics {
     sortByDateDescending(trips, date: \.date, createdAt: \.createdAt)
   }
 
+  static func sortedTripsAscending(_ trips: [TripRecord]) -> [TripRecord] {
+    sortByDateAscending(trips, date: \.date, createdAt: \.createdAt)
+  }
+
+  static func sortedFuelAscending(
+    _ records: [FuelRecord]
+  ) -> [FuelRecord] {
+    sortByDateAscending(records, date: \.date, createdAt: \.createdAt)
+  }
+
   static func sortedFuelDescending(
     _ records: [FuelRecord]
   ) -> [FuelRecord] {

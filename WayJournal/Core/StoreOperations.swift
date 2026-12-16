@@ -241,13 +241,43 @@ enum StoreOperations {
   ) -> String? {
     let base = baseData(data, excludingTripID: excludingTripID)
     let latest = FuelCalculation.latestTrip(base.trips)
-    let isInitial = latest == nil
+    let isInitial: Bool
+    if let excludingTripID,
+      let editing = data.trips.first(where: {
+        $0.id == excludingTripID
+      })
+    {
+      isInitial = Statistics.isInitialSnapshotTrip(
+        settings: data.settings, trip: editing)
+    } else {
+      isInitial = latest == nil
+    }
 
     guard let odometer = input.odometer else {
       return FuelCalculationError.invalidOdometer.message
     }
     if let latest, odometer < latest.odometer {
       return FuelCalculationError.odometerLessThanPrevious.message
+    }
+    if let excludingTripID {
+      let neighbours = tripNeighbours(
+        data: data, tripID: excludingTripID)
+      if let next = neighbours.next, odometer > next.odometer {
+        return
+          "当前总里程不能大于下一条行程记录的总里程（\(Format.kilometers(next.odometer))）。"
+      }
+      if let bounds = tripDateEditBounds(
+        data: data, tripID: excludingTripID)
+      {
+        if let lower = bounds.lower, input.date < lower {
+          return
+            "记录时间不能早于上一条记录（\(Format.dateTime(isoString: ISODate.string(from: lower)))）。"
+        }
+        if let upper = bounds.upper, input.date > upper {
+          return
+            "记录时间不能晚于下一条记录（\(Format.dateTime(isoString: ISODate.string(from: upper)))）。"
+        }
+      }
     }
     if let latest, let latestDate = ISODate.parse(latest.date),
       input.date < latestDate
@@ -327,35 +357,67 @@ enum StoreOperations {
       data: data, input: input, editingTrip: nil, now: now)
   }
 
-  /// Edit the latest trip in place (same ID/createdAt). The web has no
-  /// edit; restricting it to the latest record keeps every derived
-  /// figure consistent, which is why the web restricts deletion too.
-  static func editLatestTrip(
+  /// Edit any trip in place (same ID/createdAt), then recalculate
+  /// only it and the records after it. If any later record can no
+  /// longer stand, the whole edit is refused and nothing changes.
+  static func editTrip(
     data: WayJournalData, tripID: String, input: TripInput,
     now: Date = Date()
   ) throws -> WayJournalData {
-    guard let trip = data.trips.first(where: { $0.id == tripID }),
-      FuelCalculation.latestTrip(data.trips)?.id == tripID
+    guard let trip = data.trips.first(where: { $0.id == tripID })
     else {
-      throw JournalError.message(deleteLatestOnlyMessage)
+      throw JournalError.message("找不到这条记录。")
     }
     if let problem = validateTripInput(
       data: data, input: input, excludingTripID: tripID)
     {
       throw JournalError.message(problem)
     }
-    return try buildTripData(
+    let built = try buildTripData(
       data: data, input: input, editingTrip: trip, now: now)
+    return try Recalculation.recalculate(
+      data: built, fromTripID: tripID)
   }
 
+  /// Kept for callers that edit the latest trip; same behaviour.
+  static func editLatestTrip(
+    data: WayJournalData, tripID: String, input: TripInput,
+    now: Date = Date()
+  ) throws -> WayJournalData {
+    try editTrip(data: data, tripID: tripID, input: input, now: now)
+  }
+
+  /// Data as the edited trip sees it: only the trips before it on
+  /// the timeline, so preview/validation for a middle record are
+  /// computed against its real predecessor, not the latest record.
   private static func baseData(
     _ data: WayJournalData, excludingTripID: String?
   ) -> WayJournalData {
     guard let excludingTripID else { return data }
     var base = data
-    base.trips.removeAll { $0.id == excludingTripID }
+    let ordered = Recalculation.timelineTrips(data)
+    if let index = ordered.firstIndex(where: {
+      $0.id == excludingTripID
+    }) {
+      base.trips = Array(ordered[..<index])
+    } else {
+      base.trips.removeAll { $0.id == excludingTripID }
+    }
     base.fuelRecords.removeAll { $0.relatedTripID == excludingTripID }
     return base
+  }
+
+  /// Neighbours of a trip on the timeline, for edit bounds.
+  static func tripNeighbours(
+    data: WayJournalData, tripID: String
+  ) -> (previous: TripRecord?, next: TripRecord?) {
+    let ordered = Recalculation.timelineTrips(data)
+    guard let index = ordered.firstIndex(where: { $0.id == tripID })
+    else { return (nil, nil) }
+    return (
+      index > 0 ? ordered[index - 1] : nil,
+      index + 1 < ordered.count ? ordered[index + 1] : nil
+    )
   }
 
   private static func buildTripData(
@@ -363,7 +425,11 @@ enum StoreOperations {
     now: Date
   ) throws -> WayJournalData {
     let base = baseData(data, excludingTripID: editingTrip?.id)
-    let isInitial = FuelCalculation.latestTrip(base.trips) == nil
+    let isInitial =
+      editingTrip.map {
+        Statistics.isInitialSnapshotTrip(
+          settings: data.settings, trip: $0)
+      } ?? (FuelCalculation.latestTrip(base.trips) == nil)
     guard let odometer = input.odometer,
       let fuelRemaining = resolvedFuelRemaining(
         data: data, input: input,
@@ -372,17 +438,19 @@ enum StoreOperations {
       throw JournalError.message(
         FuelCalculationError.invalidFuelRemaining.message)
     }
+    // The baseline never carries a mid-trip refuel.
     let refuelAdded =
-      input.refueledDuringTrip
+      input.refueledDuringTrip && !isInitial
       ? (input.refuelAdded ?? 0) : 0
     let refuelTotalCost =
-      input.refueledDuringTrip
+      input.refueledDuringTrip && !isInitial
       ? (input.refuelTotalCost ?? 0) : 0
     let initialPrice: Double? =
       isInitial
       ? (fuelRemaining > 0
         ? (input.initialTankAveragePrice ?? 0) : 0)
-      : nil
+      : (base.trips.isEmpty
+        ? editingTrip?.pricePerLiterUsed : nil)
 
     let result: TripCalculationResult
     do {
@@ -402,23 +470,40 @@ enum StoreOperations {
 
     let timestamp = ISODate.string(from: now)
     let tripID = editingTrip?.id ?? UUID().uuidString.lowercased()
+    // A first record without a baseline has no predecessor to
+    // calculate against; keep its stored derived figures.
+    let preserveDerived =
+      editingTrip != nil && base.trips.isEmpty && !isInitial
     let trip = TripRecord(
       id: tripID,
       date: ISODate.string(from: input.date),
       odometer: odometer,
       fuelRemaining: fuelRemaining,
-      distance: result.distance,
-      fuelUsed: result.fuelUsed,
-      pricePerLiterUsed: result.pricePerLiterUsed,
-      cost: result.cost,
-      tankFuelCostAfterTrip: result.tankFuelCostAfterTrip,
-      fuelConsumption: result.fuelConsumption,
+      distance: preserveDerived
+        ? (editingTrip?.distance ?? result.distance)
+        : result.distance,
+      fuelUsed: preserveDerived
+        ? (editingTrip?.fuelUsed ?? result.fuelUsed)
+        : result.fuelUsed,
+      pricePerLiterUsed: preserveDerived
+        ? (editingTrip?.pricePerLiterUsed
+          ?? result.pricePerLiterUsed)
+        : result.pricePerLiterUsed,
+      cost: preserveDerived
+        ? (editingTrip?.cost ?? result.cost) : result.cost,
+      tankFuelCostAfterTrip: preserveDerived
+        ? (editingTrip?.tankFuelCostAfterTrip
+          ?? result.tankFuelCostAfterTrip)
+        : result.tankFuelCostAfterTrip,
+      fuelConsumption: preserveDerived
+        ? (editingTrip?.fuelConsumption ?? result.fuelConsumption)
+        : result.fuelConsumption,
       note: input.note,
       createdAt: editingTrip?.createdAt ?? timestamp
     )
 
     var fuelRecords = base.fuelRecords
-    if input.refueledDuringTrip {
+    if input.refueledDuringTrip && !isInitial {
       let existing = data.fuelRecords.first {
         $0.relatedTripID == tripID
       }
@@ -450,20 +535,22 @@ enum StoreOperations {
           : (fuelRemaining / settings.tankCapacity) * 100,
         historicalFuelTotalCost: input.historicalFuelTotalCost ?? 0,
         historicalFuelPrice: initialPrice ?? 0,
-        createdAt: editingTrip == nil
-          ? timestamp
-          : (data.settings.initialSnapshot?.createdAt ?? timestamp)
+        // Keep the snapshot timestamp in agreement with the
+        // baseline record's own date, as date editing does.
+        createdAt: ISODate.string(from: input.date)
       )
     }
 
-    // Preserve original ordering when editing; append when new.
-    var trips = base.trips
+    // Preserve original ordering (and every later record) when
+    // editing; append when new. Later records are recalculated by
+    // the caller, never dropped.
+    var trips = data.trips
     if let editingTrip,
-      let index = data.trips.firstIndex(where: {
+      let index = trips.firstIndex(where: {
         $0.id == editingTrip.id
       })
     {
-      trips.insert(trip, at: min(index, trips.count))
+      trips[index] = trip
     } else {
       trips.append(trip)
     }
@@ -472,49 +559,62 @@ enum StoreOperations {
       settings: settings, trips: trips, fuelRecords: fuelRecords)
   }
 
-  // MARK: Deletion (latest only, web parity)
+  // MARK: Deletion (any record, later records recalculated)
+
+  static let baselineDeleteMessage =
+    "初始基线在还有其他记录时不能删除，请先删除其他记录，或直接编辑基线数值。"
+  static let linkedFuelMessage =
+    "随行程生成的加油记录不能单独编辑或删除，请编辑对应行程。"
 
   static func deleteTrip(
     data: WayJournalData, tripID: String, now: Date = Date()
   ) throws -> WayJournalData {
-    guard let trip = data.trips.first(where: { $0.id == tripID }),
-      FuelCalculation.latestTrip(data.trips)?.id == tripID
+    guard let trip = data.trips.first(where: { $0.id == tripID })
     else {
+      throw JournalError.message("找不到这条记录。")
+    }
+    let isBaseline = Statistics.isInitialSnapshotTrip(
+      settings: data.settings, trip: trip)
+    if isBaseline && data.trips.count > 1 {
+      // Kept identical to the historical refusal so existing
+      // behaviour/tests around the baseline stay stable; the UI
+      // explains it with baselineDeleteMessage.
       throw JournalError.message(deleteLatestOnlyMessage)
     }
+    let nextTripID = tripNeighbours(data: data, tripID: tripID)
+      .next?.id
     var next = data
-    if Statistics.isInitialSnapshotTrip(
-      settings: data.settings, trip: trip)
-    {
+    if isBaseline {
       next.settings.initialSnapshot = nil
-      next.settings.updatedAt = ISODate.string(from: now)
     }
     next.trips.removeAll { $0.id == tripID }
     next.fuelRecords.removeAll { $0.relatedTripID == tripID }
-    return next
+    next.settings.updatedAt = ISODate.string(from: now)
+    guard let nextTripID else { return next }
+    return try Recalculation.recalculate(
+      data: next, fromTripID: nextTripID)
   }
 
   static func deleteFuelRecord(
-    data: WayJournalData, recordID: String
+    data: WayJournalData, recordID: String, now: Date = Date()
   ) throws -> WayJournalData {
     guard
-      let record = data.fuelRecords.first(where: { $0.id == recordID }),
-      FuelCalculation.latestFuelRecord(data.fuelRecords)?.id
-        == recordID
+      let record = data.fuelRecords.first(where: { $0.id == recordID })
     else {
-      throw JournalError.message(deleteLatestOnlyMessage)
+      throw JournalError.message("找不到这条记录。")
+    }
+    guard record.relatedTripID == nil else {
+      throw JournalError.message(linkedFuelMessage)
     }
     var next = data
-    if let relatedTripID = record.relatedTripID {
-      if let related = data.trips.first(where: {
-        $0.id == relatedTripID
-      }), FuelCalculation.latestTrip(data.trips)?.id != related.id {
-        throw JournalError.message(deleteLatestOnlyMessage)
-      }
-      next.trips.removeAll { $0.id == relatedTripID }
-    }
     next.fuelRecords.removeAll { $0.id == recordID }
-    return next
+    next.settings.updatedAt = ISODate.string(from: now)
+    guard let recordDate = ISODate.parse(record.date),
+      let fromTripID = Recalculation.firstTripID(
+        onOrAfter: recordDate, in: next)
+    else { return next }
+    return try Recalculation.recalculate(
+      data: next, fromTripID: fromTripID)
   }
 
   // MARK: Standalone fuel records
@@ -535,7 +635,8 @@ enum StoreOperations {
   }
 
   static func validateFuelInput(
-    data: WayJournalData, input: FuelInput
+    data: WayJournalData, input: FuelInput,
+    editingRecordID: String? = nil
   ) -> String? {
     guard let odometer = input.odometer else {
       return FuelCalculationError.invalidOdometer.message
@@ -549,18 +650,45 @@ enum StoreOperations {
     guard let remainingAfter = input.fuelRemainingAfter else {
       return FuelCalculationError.invalidFuelRemainingAfter.message
     }
+    if let editingRecordID,
+      let bounds = fuelDateEditBounds(
+        data: data, recordID: editingRecordID)
+    {
+      if let lower = bounds.lower, input.date < lower {
+        return
+          "记录时间不能早于上一条记录（\(Format.dateTime(isoString: ISODate.string(from: lower)))）。"
+      }
+      if let upper = bounds.upper, input.date > upper {
+        return
+          "记录时间不能晚于下一条记录（\(Format.dateTime(isoString: ISODate.string(from: upper)))）。"
+      }
+    }
+    // Odometer must sit between the trips around this record's
+    // date, so a middle record can be edited without pretending it
+    // is the latest one.
+    let ordered = Recalculation.timelineTrips(data)
+    let previousTrip = ordered.last {
+      (ISODate.parse($0.date) ?? .distantPast) <= input.date
+    }
+    let nextTrip = ordered.first {
+      (ISODate.parse($0.date) ?? .distantPast) > input.date
+    }
     do {
       try FuelCalculation.validateFuelRecord(
         odometer: odometer,
         fuelAdded: fuelAdded,
         pricePerLiter: totalCost / fuelAdded,
         fuelRemainingAfter: remainingAfter,
-        latestTripRecord: FuelCalculation.latestTrip(data.trips),
+        latestTripRecord: previousTrip,
         settings: data.settings)
     } catch let error as FuelCalculationError {
       return error.message
     } catch {
       return "请检查输入。"
+    }
+    if let nextTrip, odometer > nextTrip.odometer {
+      return
+        "加油时总里程不能大于下一条行程记录的总里程（\(Format.kilometers(nextTrip.odometer))）。"
     }
     return nil
   }
@@ -569,7 +697,9 @@ enum StoreOperations {
     data: WayJournalData, input: FuelInput, editingRecordID: String? = nil,
     now: Date = Date()
   ) throws -> WayJournalData {
-    if let problem = validateFuelInput(data: data, input: input) {
+    if let problem = validateFuelInput(
+      data: data, input: input, editingRecordID: editingRecordID)
+    {
       throw JournalError.message(problem)
     }
     guard let odometer = input.odometer,
@@ -580,16 +710,20 @@ enum StoreOperations {
       throw JournalError.message("请检查输入。")
     }
     var next = data
+    var affectedFrom = input.date
     if let editingRecordID {
       guard
         let index = next.fuelRecords.firstIndex(where: {
           $0.id == editingRecordID
-        }),
-        FuelCalculation.latestFuelRecord(data.fuelRecords)?.id
-          == editingRecordID,
-        next.fuelRecords[index].relatedTripID == nil
+        })
       else {
-        throw JournalError.message(deleteLatestOnlyMessage)
+        throw JournalError.message("找不到这条记录。")
+      }
+      guard next.fuelRecords[index].relatedTripID == nil else {
+        throw JournalError.message(linkedFuelMessage)
+      }
+      if let oldDate = ISODate.parse(next.fuelRecords[index].date) {
+        affectedFrom = min(oldDate, input.date)
       }
       var record = next.fuelRecords[index]
       record.date = ISODate.string(from: input.date)
@@ -617,7 +751,13 @@ enum StoreOperations {
           createdAt: ISODate.string(from: now)
         ))
     }
-    return next
+    next.settings.updatedAt = ISODate.string(from: now)
+    guard
+      let fromTripID = Recalculation.firstTripID(
+        onOrAfter: affectedFrom, in: next)
+    else { return next }
+    return try Recalculation.recalculate(
+      data: next, fromTripID: fromTripID)
   }
 
   // MARK: Date editing

@@ -24,6 +24,8 @@ struct HistoryView: View {
   @State private var fuelBeingEdited: FuelRecord?
   @State private var isAddingFuel = false
   @State private var dateEditTarget: DateEditTarget?
+  @State private var searchText = ""
+  @State private var selectedMonth: String?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var data: WayJournalData { journal.data }
@@ -34,6 +36,73 @@ struct HistoryView: View {
   private var sortedFuel: [FuelRecord] {
     Statistics.sortedFuelDescending(data.fuelRecords)
   }
+  /// Year-month keys present in the data, newest first.
+  private var availableMonths: [String] {
+    var keys = Set<String>()
+    for iso in data.trips.map(\.date) + data.fuelRecords.map(\.date) {
+      if let date = ISODate.parse(iso) {
+        let parts = Calendar.current.dateComponents(
+          [.year, .month], from: date)
+        if let year = parts.year, let month = parts.month {
+          keys.insert(String(format: "%04d-%02d", year, month))
+        }
+      }
+    }
+    return keys.sorted(by: >)
+  }
+
+  private func monthLabel(_ key: String) -> String {
+    let parts = key.split(separator: "-")
+    guard parts.count == 2, let month = Int(parts[1]) else {
+      return key
+    }
+    return "\(parts[0])年\(month)月"
+  }
+
+  private func matchesMonth(_ iso: String) -> Bool {
+    guard let selectedMonth,
+      let date = ISODate.parse(iso)
+    else { return selectedMonth == nil }
+    let parts = Calendar.current.dateComponents(
+      [.year, .month], from: date)
+    guard let year = parts.year, let month = parts.month else {
+      return false
+    }
+    return String(format: "%04d-%02d", year, month) == selectedMonth
+  }
+
+  private func matchesSearch(_ fields: [String]) -> Bool {
+    let query = searchText.trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    guard !query.isEmpty else { return true }
+    return fields.contains {
+      $0.localizedCaseInsensitiveContains(query)
+    }
+  }
+
+  private func dateSearchFields(_ iso: String) -> [String] {
+    [
+      Format.dateOnly(isoString: iso),
+      Format.dateTime(isoString: iso),
+      Format.monthDay(isoString: iso),
+    ]
+  }
+
+  private var filteredTrips: [TripRecord] {
+    allTrips.filter {
+      matchesMonth($0.date)
+        && matchesSearch([$0.note] + dateSearchFields($0.date))
+    }
+  }
+
+  private var filteredFuel: [FuelRecord] {
+    sortedFuel.filter {
+      matchesMonth($0.date)
+        && matchesSearch(
+          [$0.station, $0.note] + dateSearchFields($0.date))
+    }
+  }
+
   private var latestTrip: TripRecord? {
     FuelCalculation.latestTrip(data.trips)
   }
@@ -52,6 +121,9 @@ struct HistoryView: View {
         .pickerStyle(.segmented)
         .padding(.horizontal, 16)
         .padding(.top, 8)
+
+        filterBar
+          .padding(.horizontal, 16)
 
         if segment == .trips {
           tripList
@@ -92,7 +164,10 @@ struct HistoryView: View {
           tripPendingDelete = nil
         }
       } message: {
-        Text("关联的随行程加油记录也会一并删除，且无法撤销。")
+        Text(
+          tripPendingDelete.map { isBaseline($0) } == true
+            ? "删除后初始数据将被清除，且无法撤销。"
+            : "关联的随行程加油记录也会一并删除，后续记录的里程、耗油和油费会自动重算，且无法撤销。")
       }
       .alert(
         "删除这条加油记录？",
@@ -108,10 +183,7 @@ struct HistoryView: View {
           fuelPendingDelete = nil
         }
       } message: {
-        Text(
-          fuelPendingDelete?.relatedTripID != nil
-            ? "这条加油记录由行程生成，关联的行程记录也会一并删除，且无法撤销。"
-            : "删除后无法撤销。")
+        Text("删除后，后续记录的耗油和油费会自动重算，且无法撤销。")
       }
       .sheet(item: $tripBeingEdited) { trip in
         RecordView(editingTrip: trip)
@@ -128,12 +200,81 @@ struct HistoryView: View {
     }
   }
 
+  private var filterBar: some View {
+    HStack(spacing: 10) {
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass")
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+        TextField(
+          segment == .trips ? "搜索备注或日期" : "搜索加油站、备注或日期",
+          text: $searchText
+        )
+        .textFieldStyle(.plain)
+        .autocorrectionDisabled()
+        if !searchText.isEmpty {
+          Button {
+            searchText = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+              .foregroundStyle(.secondary)
+          }
+          .accessibilityLabel("清除搜索")
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(height: 40)
+      .background(
+        .thinMaterial,
+        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+      Menu {
+        Button("全部月份") { selectedMonth = nil }
+        ForEach(availableMonths, id: \.self) { month in
+          Button(monthLabel(month)) { selectedMonth = month }
+        }
+      } label: {
+        HStack(spacing: 4) {
+          Text(selectedMonth.map(monthLabel) ?? "全部月份")
+            .lineLimit(1)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.caption2)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .background(
+          .thinMaterial,
+          in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      }
+      .accessibilityLabel(
+        "月份筛选，当前\(selectedMonth.map(monthLabel) ?? "全部月份")")
+    }
+  }
+
+  private var noResultsView: some View {
+    ScrollView {
+      VStack(spacing: 12) {
+        EmptyStateView(
+          systemImage: "magnifyingglass",
+          title: "没有符合条件的记录",
+          message: "换个关键词或月份试试。")
+        Button("清除筛选") {
+          searchText = ""
+          selectedMonth = nil
+        }
+        .buttonStyle(.glass)
+      }
+      .padding(16)
+    }
+  }
+
   // MARK: Trips
 
   @ViewBuilder
   private var tripList: some View {
-    let trips = allTrips
-    if trips.isEmpty {
+    let trips = filteredTrips
+    if allTrips.isEmpty {
       ScrollView {
         EmptyStateView(
           systemImage: "gauge", title: "暂无行程记录",
@@ -141,6 +282,8 @@ struct HistoryView: View {
         )
         .padding(16)
       }
+    } else if trips.isEmpty {
+      noResultsView
     } else {
       let anomalies = Statistics.consumptionAnomalyTexts(
         trips: Statistics.visibleTrips(data))
@@ -160,16 +303,12 @@ struct HistoryView: View {
                     Label("改时间", systemImage: "clock")
                   }
                   .tint(.indigo)
-                  if trip.id == latestTrip?.id,
-                    !isBaseline(trip)
-                  {
-                    Button {
-                      tripBeingEdited = trip
-                    } label: {
-                      Label("编辑", systemImage: "pencil")
-                    }
-                    .tint(.blue)
+                  Button {
+                    tripBeingEdited = trip
+                  } label: {
+                    Label("编辑", systemImage: "pencil")
                   }
+                  .tint(.blue)
                 }
                 .swipeActions(edge: .trailing) {
                   Button(role: .destructive) {
@@ -227,6 +366,14 @@ struct HistoryView: View {
         }
         Spacer()
         Button {
+          tripBeingEdited = trip
+        } label: {
+          Image(systemName: "pencil")
+            .frame(width: 36, height: 36)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("编辑初始基线")
+        Button {
           beginDateEdit(trip: trip)
         } label: {
           Image(systemName: "clock")
@@ -246,7 +393,7 @@ struct HistoryView: View {
         summaryText("剩余油量 \(Format.fuel(snapshot.fuelRemaining))")
       }
 
-      Text("初始里程与历史油费只计入报表「全部」，不计入本月/上月/一年。左滑可修改时间，可一直往前调。")
+      Text("初始里程与历史油费只计入报表「全部」，不计入本月/上月/一年。左滑可编辑数值或修改时间，时间可一直往前调。")
         .font(.footnote)
         .foregroundStyle(.secondary)
     }
@@ -281,16 +428,14 @@ struct HistoryView: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
-        if isLatest {
-          Button {
-            tripBeingEdited = trip
-          } label: {
-            Image(systemName: "pencil")
-              .frame(width: 36, height: 36)
-          }
-          .buttonStyle(PressableButtonStyle())
-          .accessibilityLabel("编辑最新行程")
+        Button {
+          tripBeingEdited = trip
+        } label: {
+          Image(systemName: "pencil")
+            .frame(width: 36, height: 36)
         }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("编辑行程")
       }
 
       LazyVGrid(
@@ -339,8 +484,8 @@ struct HistoryView: View {
 
   @ViewBuilder
   private var fuelList: some View {
-    let records = sortedFuel
-    if records.isEmpty {
+    let records = filteredFuel
+    if sortedFuel.isEmpty {
       ScrollView {
         EmptyStateView(
           systemImage: "fuelpump", title: "暂无加油记录",
@@ -348,8 +493,13 @@ struct HistoryView: View {
         )
         .padding(16)
       }
+    } else if records.isEmpty {
+      noResultsView
     } else {
-      let anomalies = Statistics.fuelPriceAnomalyTexts(records: records)
+      // Anomaly hints always use the full record set, not the
+      // filtered subset.
+      let anomalies = Statistics.fuelPriceAnomalyTexts(
+        records: sortedFuel)
       List {
         ForEach(
           Statistics.groupHistory(records, date: \.date)
@@ -366,9 +516,7 @@ struct HistoryView: View {
                     Label("改时间", systemImage: "clock")
                   }
                   .tint(.indigo)
-                  if record.id == latestFuel?.id,
-                    record.relatedTripID == nil
-                  {
+                  if record.relatedTripID == nil {
                     Button {
                       fuelBeingEdited = record
                     } label: {
@@ -378,10 +526,12 @@ struct HistoryView: View {
                   }
                 }
                 .swipeActions(edge: .trailing) {
-                  Button(role: .destructive) {
-                    requestDeleteFuel(record)
-                  } label: {
-                    Label("删除", systemImage: "trash")
+                  if record.relatedTripID == nil {
+                    Button(role: .destructive) {
+                      requestDeleteFuel(record)
+                    } label: {
+                      Label("删除", systemImage: "trash")
+                    }
                   }
                 }
             }
@@ -420,7 +570,7 @@ struct HistoryView: View {
             .foregroundStyle(.secondary)
         }
         Spacer()
-        if isLatest, record.relatedTripID == nil {
+        if record.relatedTripID == nil {
           Button {
             fuelBeingEdited = record
           } label: {
@@ -428,7 +578,7 @@ struct HistoryView: View {
               .frame(width: 36, height: 36)
           }
           .buttonStyle(PressableButtonStyle())
-          .accessibilityLabel("编辑最新加油记录")
+          .accessibilityLabel("编辑加油记录")
         }
       }
 
@@ -535,23 +685,16 @@ struct HistoryView: View {
   }
 
   private func requestDeleteTrip(_ trip: TripRecord) {
-    guard trip.id == latestTrip?.id else {
-      journal.showNotice(StoreOperations.deleteLatestOnlyMessage)
+    if isBaseline(trip), data.trips.count > 1 {
+      journal.showNotice(StoreOperations.baselineDeleteMessage)
       return
     }
     tripPendingDelete = trip
   }
 
   private func requestDeleteFuel(_ record: FuelRecord) {
-    guard record.id == latestFuel?.id else {
-      journal.showNotice(StoreOperations.deleteLatestOnlyMessage)
-      return
-    }
-    if let relatedTripID = record.relatedTripID,
-      let related = data.trips.first(where: { $0.id == relatedTripID }),
-      related.id != latestTrip?.id
-    {
-      journal.showNotice(StoreOperations.deleteLatestOnlyMessage)
+    guard record.relatedTripID == nil else {
+      journal.showNotice(StoreOperations.linkedFuelMessage)
       return
     }
     fuelPendingDelete = record
@@ -650,6 +793,7 @@ struct FuelRecordEditor: View {
               systemImage: "fuelpump")
             DatePicker(
               "记录时间", selection: $date,
+              in: dateRange,
               displayedComponents: [.date, .hourAndMinute]
             )
             .font(.subheadline.weight(.medium))
@@ -736,6 +880,18 @@ struct FuelRecordEditor: View {
     }
   }
 
+  private var dateRange: ClosedRange<Date> {
+    if let editingRecord,
+      let bounds = StoreOperations.fuelDateEditBounds(
+        data: journal.data, recordID: editingRecord.id)
+    {
+      let lower = bounds.lower ?? .distantPast
+      let upper = bounds.upper ?? .distantFuture
+      return lower...max(lower, upper)
+    }
+    return Date.distantPast...Date.distantFuture
+  }
+
   private var latestTripOdometerPlaceholder: String {
     FuelCalculation.latestTrip(journal.data.trips).map {
       "上次 \(Format.kilometers($0.odometer))"
@@ -755,7 +911,8 @@ struct FuelRecordEditor: View {
   private func save() {
     focusedField = nil
     if let problem = StoreOperations.validateFuelInput(
-      data: journal.data, input: input)
+      data: journal.data, input: input,
+      editingRecordID: editingRecord?.id)
     {
       errorMessage = problem
       errorCount += 1

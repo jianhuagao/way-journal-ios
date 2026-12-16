@@ -16,6 +16,11 @@ final class JournalStore {
   @ObservationIgnored
   private var noticeTask: Task<Void, Never>?
 
+  /// Called after every local save so sync can write out. Set by
+  /// SyncStore; nil when sync has never been configured.
+  @ObservationIgnored
+  var onPersist: ((WayJournalStore) -> Void)?
+
   init(persistence: JournalPersistence = .applicationSupport()) {
     self.persistence = persistence
     let result = persistence.load()
@@ -47,6 +52,23 @@ final class JournalStore {
       message: message)
   }
 
+  /// Replace the store with a synced/merged one. The pre-sync local
+  /// copy is backed up first, and this does not echo back into sync
+  /// as a local change.
+  func applySyncedStore(_ nextStore: WayJournalStore) {
+    persistence.savePreSyncBackup(store)
+    store = nextStore
+    persist(notifySync: false)
+  }
+
+  /// Modification time of the local store file, used to seed sync's
+  /// idea of when local data last changed.
+  var localStoreModifiedAt: Date? {
+    let attributes = try? FileManager.default.attributesOfItem(
+      atPath: persistence.storeURL.path)
+    return attributes?[.modificationDate] as? Date
+  }
+
   func switchVehicle(id: String) {
     guard id != store.activeVehicleID else { return }
     var next = store
@@ -69,10 +91,13 @@ final class JournalStore {
     notice = nil
   }
 
-  private func persist() {
+  private func persist(notifySync: Bool = true) {
     do {
       try persistence.save(store)
       saveError = nil
+      if notifySync {
+        onPersist?(store)
+      }
     } catch {
       saveError = "本地保存失败：\(error.localizedDescription)"
       showNotice("本地保存失败，请检查设备存储空间。")

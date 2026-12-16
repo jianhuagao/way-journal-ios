@@ -287,3 +287,205 @@ private func makeInitialData() throws -> WayJournalData {
   return WayJournalData(
     settings: vehicleSettings, trips: [initialTrip], fuelRecords: [])
 }
+
+// MARK: - Arbitrary edit/delete with suffix recalculation
+
+private func makeChainData() throws -> WayJournalData {
+  var data = try makeInitialData()
+  // t1: 500 km, used 30 L. t2: refuel 30 L, used 25 L.
+  // t3: 500 km, used 5 L.
+  data = try StoreOperations.saveTrip(
+    data: data,
+    input: .init(
+      date: date("2026-01-10T08:00:00Z"), odometer: 10_500,
+      fuelRemaining: 5, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: false,
+      refuelAdded: nil, refuelTotalCost: nil))
+  data = try StoreOperations.saveTrip(
+    data: data,
+    input: .init(
+      date: date("2026-01-20T08:00:00Z"), odometer: 11_000,
+      fuelRemaining: 10, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: true,
+      refuelAdded: 30, refuelTotalCost: 270))
+  data = try StoreOperations.saveTrip(
+    data: data,
+    input: .init(
+      date: date("2026-01-30T08:00:00Z"), odometer: 11_500,
+      fuelRemaining: 5, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: false,
+      refuelAdded: nil, refuelTotalCost: nil))
+  return data
+}
+
+@Test func editMiddleTripRecalculatesSuffixOnly() throws {
+  let data = try makeChainData()
+  let ordered = Recalculation.timelineTrips(data)
+  let baselineBefore = ordered[0]
+  let t3Before = ordered[3]
+
+  // t1 remaining fuel 5 -> 15: t1 used 20, t2 used 35.
+  let edited = try StoreOperations.editTrip(
+    data: data, tripID: ordered[1].id,
+    input: .init(
+      date: date("2026-01-10T08:00:00Z"), odometer: 10_500,
+      fuelRemaining: 15, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: false,
+      refuelAdded: nil, refuelTotalCost: nil))
+  let after = Recalculation.timelineTrips(edited)
+  #expect(after[0] == baselineBefore)
+  #expect(abs(after[1].fuelUsed - 20) < 0.001)
+  #expect(abs(after[1].distance - 500) < 0.001)
+  #expect(abs(after[2].fuelUsed - 35) < 0.001)
+  // t3 distance/fuel unchanged; only its price basis moved.
+  #expect(after[3].distance == t3Before.distance)
+  #expect(after[3].fuelUsed == t3Before.fuelUsed)
+  #expect(after[3].cost != t3Before.cost)
+}
+
+@Test func deleteMiddleTripRecalculatesSuffix() throws {
+  let data = try makeChainData()
+  let ordered = Recalculation.timelineTrips(data)
+  let deleted = try StoreOperations.deleteTrip(
+    data: data, tripID: ordered[1].id)
+  let after = Recalculation.timelineTrips(deleted)
+  #expect(after.count == 3)
+  #expect(after[0] == ordered[0])
+  // t2 now spans from the baseline: 1000 km, 35 + 30 - 10 = 55 L.
+  #expect(abs(after[1].distance - 1000) < 0.001)
+  #expect(abs(after[1].fuelUsed - 55) < 0.001)
+}
+
+@Test func editCausingLaterNegativeFuelIsRefusedAtomically() throws {
+  var data = try makeInitialData()
+  data = try StoreOperations.saveTrip(
+    data: data,
+    input: .init(
+      date: date("2026-01-10T08:00:00Z"), odometer: 10_500,
+      fuelRemaining: 20, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: false,
+      refuelAdded: nil, refuelTotalCost: nil))
+  data = try StoreOperations.saveTrip(
+    data: data,
+    input: .init(
+      date: date("2026-01-20T08:00:00Z"), odometer: 11_000,
+      fuelRemaining: 18, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: false,
+      refuelAdded: nil, refuelTotalCost: nil))
+  let ordered = Recalculation.timelineTrips(data)
+  // Lowering t1 remaining fuel to 10 makes t2 fuelUsed negative.
+  do {
+    _ = try StoreOperations.editTrip(
+      data: data, tripID: ordered[1].id,
+      input: .init(
+        date: date("2026-01-10T08:00:00Z"), odometer: 10_500,
+        fuelRemaining: 10, tripConsumption: nil,
+        fuelPreference: .liters, refueledDuringTrip: false,
+        refuelAdded: nil, refuelTotalCost: nil))
+    Issue.record("edit should have been refused")
+  } catch let error as JournalError {
+    #expect(error.message.contains("重算失败"))
+    #expect(error.message.contains("2026-01-20"))
+  }
+}
+
+@Test func editStandaloneFuelRecalculatesLaterTripPrice() throws {
+  var data = try makeInitialData()
+  data = try StoreOperations.saveTrip(
+    data: data,
+    input: .init(
+      date: date("2026-01-10T08:00:00Z"), odometer: 10_500,
+      fuelRemaining: 25, tripConsumption: nil,
+      fuelPreference: .liters, refueledDuringTrip: false,
+      refuelAdded: nil, refuelTotalCost: nil))
+  // Insert a standalone refuel before t1; t1 reprices immediately.
+  data = try StoreOperations.saveFuelRecord(
+    data: data,
+    input: .init(
+      date: date("2026-01-05T08:00:00Z"), odometer: 10_200,
+      fuelAdded: 20, totalCost: 180, fuelRemainingAfter: 45,
+      station: "中石化"))
+  var t1 = Recalculation.timelineTrips(data)[1]
+  #expect(abs(t1.fuelUsed - 30) < 0.001)
+  #expect(abs(t1.cost - 30.0 * 460.0 / 55.0) < 0.001)
+
+  let recordID = try #require(data.fuelRecords.first?.id)
+  data = try StoreOperations.saveFuelRecord(
+    data: data,
+    input: .init(
+      date: date("2026-01-05T08:00:00Z"), odometer: 10_200,
+      fuelAdded: 20, totalCost: 360, fuelRemainingAfter: 45,
+      station: "中石化"),
+    editingRecordID: recordID)
+  t1 = Recalculation.timelineTrips(data)[1]
+  #expect(abs(t1.cost - 30.0 * 640.0 / 55.0) < 0.001)
+
+  // Linked records refuse standalone edit/delete.
+  let chain = try makeChainData()
+  let linked = try #require(
+    chain.fuelRecords.first { $0.relatedTripID != nil })
+  #expect(throws: JournalError.self) {
+    try StoreOperations.deleteFuelRecord(
+      data: chain, recordID: linked.id)
+  }
+}
+
+// MARK: - Sync merge
+
+@Test func syncMergeKeepsNewerAndSingleSideVehicles() throws {
+  func vehicle(
+    id: String, name: String, updatedAt: String
+  ) -> WayJournalData {
+    WayJournalData(
+      settings: VehicleSettings(
+        id: id, carName: name, tankCapacity: 50,
+        fuelInputPreference: .liters, initialSnapshot: nil,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: updatedAt),
+      trips: [], fuelRecords: [])
+  }
+  let local = WayJournalStore(
+    activeVehicleID: "a",
+    vehicles: [
+      vehicle(
+        id: "a", name: "本地A",
+        updatedAt: "2026-01-02T00:00:00.000Z"),
+      vehicle(
+        id: "b", name: "只有本地",
+        updatedAt: "2026-01-02T00:00:00.000Z"),
+    ])
+  let remote = WayJournalStore(
+    activeVehicleID: "c",
+    vehicles: [
+      vehicle(
+        id: "a", name: "远端A",
+        updatedAt: "2026-01-03T00:00:00.000Z"),
+      vehicle(
+        id: "c", name: "只有远端",
+        updatedAt: "2026-01-03T00:00:00.000Z"),
+    ])
+  let merged = SyncMerge.merge(
+    local: local,
+    localModifiedAt: date("2026-01-02T00:00:00Z"),
+    remote: remote,
+    remoteModifiedAt: date("2026-01-03T00:00:00Z"))
+  #expect(merged.vehicles.count == 3)
+  #expect(
+    merged.vehicles.first { $0.settings.id == "a" }?
+      .settings.carName == "远端A")
+  #expect(merged.vehicles.contains { $0.settings.id == "b" })
+  #expect(merged.vehicles.contains { $0.settings.id == "c" })
+  // Newer envelope decides the active vehicle.
+  #expect(merged.activeVehicleID == "c")
+
+  // Envelope round-trip, and plain store JSON still decodes.
+  let encoded = try SyncMerge.encode(
+    store: merged,
+    modifiedAt: date("2026-01-04T00:00:00Z"),
+    deviceName: "iPhone")
+  let decoded = try #require(SyncMerge.decode(encoded))
+  #expect(decoded.store == merged)
+  #expect(decoded.deviceName == "iPhone")
+  let plain = try JournalJSON.encodeStore(merged)
+  #expect(SyncMerge.decode(plain)?.store == merged)
+}

@@ -11,6 +11,8 @@ enum AppTab: Hashable {
 struct ContentView: View {
   @Environment(JournalStore.self) private var journal
   @Environment(BackgroundStore.self) private var background
+  @Environment(SyncStore.self) private var sync
+  @Environment(\.scenePhase) private var scenePhase
   @State private var selectedTab: AppTab = .dashboard
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -50,12 +52,23 @@ struct ContentView: View {
       new != nil
     }
     .environment(
-      \.backgroundTextColor, background.resolvedTextColor)
+      \.backgroundTextColor, background.resolvedTextColor
+    )
+    .task {
+      sync.syncNow()
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active {
+        sync.syncNow()
+      }
+    }
   }
 }
 
 #Preview {
+  let journal = JournalStore()
   ContentView()
-    .environment(JournalStore())
+    .environment(journal)
     .environment(BackgroundStore())
+    .environment(SyncStore(journal: journal))
 }

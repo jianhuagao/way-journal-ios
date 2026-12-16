@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Trip entry form: initial-state record, normal trip, and editing the
-/// latest trip. Entry modes, conversions, warnings, and validation
-/// mirror the web RecordView.
+/// Trip entry form: initial-state record, normal trip, and editing
+/// any existing trip (later records recalculate on save). Entry
+/// modes, conversions, warnings, and validation mirror the web
+/// RecordView.
 struct RecordView: View {
   @Environment(JournalStore.self) private var journal
   @Environment(\.dismiss) private var dismiss
@@ -65,16 +66,50 @@ struct RecordView: View {
 
   private var data: WayJournalData { journal.data }
 
+  /// Trips before the edited one on the timeline; for a new trip,
+  /// all existing trips. Preview and validation run against these.
   private var baseTrips: [TripRecord] {
     guard let editingTrip else { return data.trips }
-    return data.trips.filter { $0.id != editingTrip.id }
+    let ordered = Recalculation.timelineTrips(data)
+    guard
+      let index = ordered.firstIndex(where: {
+        $0.id == editingTrip.id
+      })
+    else {
+      return data.trips.filter { $0.id != editingTrip.id }
+    }
+    return Array(ordered[..<index])
   }
 
   private var latestTrip: TripRecord? {
-    FuelCalculation.latestTrip(baseTrips)
+    editingTrip == nil
+      ? FuelCalculation.latestTrip(baseTrips) : baseTrips.last
   }
 
-  private var isInitialRecord: Bool { latestTrip == nil }
+  private var isEditingBaseline: Bool {
+    editingTrip.map {
+      Statistics.isInitialSnapshotTrip(
+        settings: data.settings, trip: $0)
+    } ?? false
+  }
+
+  private var isInitialRecord: Bool {
+    isEditingBaseline || (editingTrip == nil && latestTrip == nil)
+  }
+
+  private var dateRange: ClosedRange<Date> {
+    if let editingTrip,
+      let bounds = StoreOperations.tripDateEditBounds(
+        data: data, tripID: editingTrip.id)
+    {
+      let lower = bounds.lower ?? .distantPast
+      let upper = bounds.upper ?? .distantFuture
+      return lower...max(lower, upper)
+    }
+    return
+      (latestTrip.flatMap { ISODate.parse($0.date) }
+      ?? .distantPast)...
+  }
 
   private var parsedOdometer: Double? {
     Format.parseNumber(odometerText)
@@ -165,10 +200,10 @@ struct RecordView: View {
         VStack(spacing: Design.cardSpacing) {
           preferenceSection
           stateSection
-          if latestTrip != nil {
+          if !isInitialRecord {
             refuelSection
           }
-          if let preview, latestTrip != nil {
+          if let preview, !isInitialRecord {
             previewCard(preview)
               .transition(
                 .opacity.combined(
@@ -198,9 +233,11 @@ struct RecordView: View {
       }
       .journalBackground()
       .navigationTitle(
-        editingTrip != nil
-          ? "编辑行程"
-          : isInitialRecord ? "初始数据" : "新增行程"
+        isEditingBaseline
+          ? "编辑初始基线"
+          : editingTrip != nil
+            ? "编辑行程"
+            : isInitialRecord ? "初始数据" : "新增行程"
       )
       .toolbar {
         if editingTrip != nil {
@@ -221,6 +258,11 @@ struct RecordView: View {
 
   private func prepareInitialState() {
     preference = data.settings.fuelInputPreference
+    // Legacy baseline dates can sit outside their bounds; clamp so
+    // the picker starts from a saveable value.
+    if editingTrip != nil {
+      date = min(max(date, dateRange.lowerBound), dateRange.upperBound)
+    }
     if let editingTrip {
       fuelRemainingText = Format.editableNumber(
         preference == .liters
@@ -237,7 +279,7 @@ struct RecordView: View {
         fuelTotalCostText = Format.editableNumber(fuel.totalCost)
         stationText = fuel.station
       }
-      if isInitialRecord, let snapshot = data.settings.initialSnapshot {
+      if isEditingBaseline, let snapshot = data.settings.initialSnapshot {
         historicalCostText = Format.editableNumber(
           snapshot.historicalFuelTotalCost)
         initialPriceText = Format.editableNumber(
@@ -288,8 +330,7 @@ struct RecordView: View {
 
       DatePicker(
         "记录时间", selection: $date,
-        in: (latestTrip.flatMap { ISODate.parse($0.date) }
-          ?? .distantPast)...,
+        in: dateRange,
         displayedComponents: [.date, .hourAndMinute]
       )
       .font(.subheadline.weight(.medium))
@@ -307,7 +348,7 @@ struct RecordView: View {
       )
       .focused($focusedField, equals: "odometer")
 
-      if latestTrip != nil {
+      if !isInitialRecord {
         Picker("录入方式", selection: entryModeBinding) {
           ForEach(FuelEntryMode.allCases, id: \.self) { mode in
             Text(mode.label).tag(mode)
@@ -568,7 +609,7 @@ struct RecordView: View {
     do {
       let nextData: WayJournalData
       if let editingTrip {
-        nextData = try StoreOperations.editLatestTrip(
+        nextData = try StoreOperations.editTrip(
           data: data, tripID: editingTrip.id, input: input)
         journal.commitData(nextData, message: "行程已更新。")
       } else {

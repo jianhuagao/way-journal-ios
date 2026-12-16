@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
   @Environment(JournalStore.self) private var journal
   @Environment(BackgroundStore.self) private var background
+  @Environment(SyncStore.self) private var sync
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   @State private var carNameText = ""
@@ -20,6 +21,7 @@ struct SettingsView: View {
   @State private var importError: String?
   @State private var shareURL: URL?
   @State private var backgroundPickerItem: PhotosPickerItem?
+  @State private var isSyncFolderPresented = false
 
   private var data: WayJournalData { journal.data }
 
@@ -30,6 +32,7 @@ struct SettingsView: View {
           vehiclesCard
           appearanceCard
           currentVehicleCard
+          syncCard
           dataCard
           aboutCard
         }
@@ -383,13 +386,74 @@ struct SettingsView: View {
     .cardSurface()
   }
 
+  // MARK: iCloud sync
+
+  private var syncCard: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      SectionTitle(title: "iCloud 同步", systemImage: "icloud")
+      Text(
+        "选择一个 iCloud Drive 里的文件夹，App 会在里面维护 way-journal-sync.json，iCloud 会把文件同步到你的其他设备。本地每次保存后自动写出，打开 App 时自动检查更新；两边都改过时按车辆合并、取较新的一份。删除车辆不会同步到其他设备。"
+      )
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
+
+      StatRow(title: "同步状态", value: sync.statusText)
+      if let folderName = sync.folderName {
+        StatRow(title: "同步文件夹", value: folderName)
+      }
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
+        spacing: 12
+      ) {
+        actionButton(
+          title: sync.isEnabled ? "更换同步文件夹" : "选择同步文件夹",
+          systemImage: "folder"
+        ) {
+          isSyncFolderPresented = true
+        }
+        if sync.isEnabled {
+          actionButton(
+            title: "立即同步", systemImage: "arrow.triangle.2.circlepath"
+          ) {
+            sync.syncNow()
+          }
+          actionButton(title: "关闭同步", systemImage: "icloud.slash") {
+            sync.disable()
+            journal.showNotice("同步已关闭，本地数据保留。")
+          }
+        }
+      }
+    }
+    .padding(20)
+    .cardSurface()
+    .fileImporter(
+      isPresented: $isSyncFolderPresented,
+      allowedContentTypes: [.folder],
+      allowsMultipleSelection: false
+    ) { result in
+      switch result {
+      case .success(let urls):
+        if let url = urls.first {
+          if sync.enable(folderURL: url) {
+            journal.showNotice("同步已开启。")
+          } else {
+            journal.showNotice("无法使用所选文件夹，请重新选择。")
+          }
+        }
+      case .failure:
+        journal.showNotice("未选择同步文件夹。")
+      }
+    }
+  }
+
   // MARK: Data
 
   private var dataCard: some View {
     VStack(alignment: .leading, spacing: 14) {
       SectionTitle(title: "数据", systemImage: "externaldrive")
       Text(
-        "数据只保存在本机，不联网、不登录。导出格式与 Web 版一致，可互相导入；导入会新增为车辆，不会覆盖现有数据。"
+        "数据保存在本机，可通过上方 iCloud 文件夹同步。导出格式与 Web 版一致，可互相导入；导入会新增为车辆，不会覆盖现有数据。"
       )
       .font(.subheadline)
       .foregroundStyle(.secondary)
@@ -606,6 +670,7 @@ struct JSONExportDocument: FileDocument {
 struct AddVehicleSheet: View {
   @Environment(JournalStore.self) private var journal
   @Environment(BackgroundStore.self) private var background
+  @Environment(SyncStore.self) private var sync
   @Environment(\.dismiss) private var dismiss
 
   @State private var carName = ""
