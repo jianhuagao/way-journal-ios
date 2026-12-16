@@ -277,14 +277,31 @@ enum ISODate {
     let second = daySeconds % 60
     return String(
       format: "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
-      year, month, day, hour, minute, second, milliseconds)
+      year, month, day, Int(hour), Int(minute), Int(second),
+      Int(milliseconds))
   }
 
   static func parse(_ value: String) -> Date? {
     if let fast = parseFast(value) {
       return fast
     }
+    // Strings shaped like our ISO dates but invalid (e.g. Feb 30)
+    // must stay invalid: ISO8601DateFormatter would leniently roll
+    // them over into a different day.
+    if looksLikeISODate(value) {
+      return nil
+    }
     return fallbackParse(value)
+  }
+
+  private static func looksLikeISODate(_ value: String) -> Bool {
+    let bytes = Array(value.utf8)
+    guard bytes.count >= 19 else { return false }
+    let digitPositions = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
+    return bytes[4] == 45 && bytes[7] == 45
+      && (bytes[10] == 84 || bytes[10] == 32)
+      && bytes[13] == 58 && bytes[16] == 58
+      && digitPositions.allSatisfy { bytes[$0] >= 48 && bytes[$0] <= 57 }
   }
 
   /// Fast path for the shapes the web and this app produce:
