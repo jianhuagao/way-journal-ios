@@ -57,7 +57,7 @@ jobs:
 
   unsigned-ipa:
     name: Build unsigned IPA for sideloading
-   runs-on: macos -26
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Check out
