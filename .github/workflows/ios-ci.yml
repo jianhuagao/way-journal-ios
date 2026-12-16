@@ -56,36 +56,36 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
  unsigned-ipa:
-  name: Build unsigned IPA for sideloading
+   name: Build unsigned IPA for sideloading
   runs-on: macos-26
-  timeout-minutes: 30
-  steps:
-    - name: Check out
-      uses: actions/checkout@v5
+   timeout-minutes: 30
+   steps:
+     - name: Check out
+       uses: actions/checkout@v5
 
-    - name: Build for iOS device (unsigned)
-      run: |
-        xcodebuild build \
-          -project WayJournal.xcodeproj \
-          -scheme WayJournal \
-          -configuration Release \
-          -sdk iphoneos \
-          -derivedDataPath build \
-          CODE_SIGNING_ALLOWED=NO \
-          CODE_SIGNING_REQUIRED=NO
+     - name: Build for iOS device (unsigned)
+       run: |
+         xcodebuild build \
+            -project WayJournal.xcodeproj \
+            -scheme WayJournal \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
 
-    - name: Package unsigned IPA
-      run: |
-        mkdir -p Payload
-        cp -R build/Build/Products/Release-iphoneos/WayJournal.app Payload/
-        codesign --force --sign - Payload/WayJournal.app
-        zip -qry WayJournal-unsigned.ipa Payload
-        ls -lh WayJournal-unsigned.ipa
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/WayJournal.app Payload/
+          codesign --force --sign - Payload/WayJournal.app
+          zip -qry WayJournal-unsigned.ipa Payload
+          ls -lh WayJournal-unsigned.ipa
 
-    - name: Upload IPA artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: WayJournal-unsigned-ipa
-        path: WayJournal-unsigned.ipa
-        if-no-files-found: error
-        retention-days: 30
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WayJournal-unsigned-ipa
+          path: WayJournal-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
