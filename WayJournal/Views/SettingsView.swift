@@ -1,0 +1,708 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+  @Environment(JournalStore.self) private var journal
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  @State private var carNameText = ""
+  @State private var isAddVehiclePresented = false
+  @State private var vehiclePendingDelete: WayJournalData?
+  @State private var isImporterPresented = false
+  @State private var isPasteImportPresented = false
+  @State private var isSourceDataPresented = false
+  @State private var exportDocument: JSONExportDocument?
+  @State private var exportFileName = Format.exportFileName()
+  @State private var isExporterPresented = false
+  @State private var importError: String?
+  @State private var shareURL: URL?
+
+  private var data: WayJournalData { journal.data }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Design.cardSpacing) {
+          vehiclesCard
+          currentVehicleCard
+          dataCard
+          aboutCard
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+      }
+      .journalBackground()
+      .navigationTitle("设置")
+      .onAppear {
+        carNameText = data.settings.carName
+        refreshShareFile()
+      }
+      .onChange(of: journal.store) { _, _ in
+        carNameText = data.settings.carName
+        refreshShareFile()
+      }
+      .sheet(isPresented: $isAddVehiclePresented) {
+        AddVehicleSheet()
+      }
+      .sheet(isPresented: $isPasteImportPresented) {
+        PasteImportSheet { text in
+          importJSON(text: text)
+        }
+      }
+      .sheet(isPresented: $isSourceDataPresented) {
+        SourceDataSheet(vehicle: data)
+      }
+      .fileImporter(
+        isPresented: $isImporterPresented,
+        allowedContentTypes: [.json],
+        allowsMultipleSelection: false
+      ) { result in
+        handleImport(result)
+      }
+      .fileExporter(
+        isPresented: $isExporterPresented,
+        document: exportDocument,
+        contentType: .json,
+        defaultFilename: exportFileName
+      ) { result in
+        switch result {
+        case .success:
+          journal.showNotice("JSON 已导出。")
+        case .failure:
+          journal.showNotice("导出已取消或失败。")
+        }
+      }
+      .alert(
+        vehiclePendingDelete.map {
+          "删除“\($0.settings.carName)”？"
+        } ?? "删除车辆？",
+        isPresented: Binding(
+          get: { vehiclePendingDelete != nil },
+          set: { if !$0 { vehiclePendingDelete = nil } })
+      ) {
+        Button("取消", role: .cancel) {
+          vehiclePendingDelete = nil
+        }
+        Button("确认删除", role: .destructive) {
+          if let vehiclePendingDelete {
+            deleteVehicle(vehiclePendingDelete)
+          }
+          vehiclePendingDelete = nil
+        }
+      } message: {
+        Text("这辆车的全部行程和加油记录都会一并删除，且无法撤销。")
+      }
+    }
+  }
+
+  // MARK: Vehicles
+
+  private var vehiclesCard: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      SectionTitle(title: "车辆切换", systemImage: "car.side")
+      VStack(spacing: 8) {
+        ForEach(journal.store.vehicles, id: \.settings.id) { vehicle in
+          vehicleRow(vehicle)
+        }
+      }
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
+        spacing: 12
+      ) {
+        actionButton(
+          title: "新增车辆", systemImage: "plus.circle"
+        ) {
+          isAddVehiclePresented = true
+        }
+        actionButton(
+          title: "备份当前车辆", systemImage: "doc.on.doc"
+        ) {
+          journal.commit(
+            StoreOperations.backupActiveVehicle(
+              store: journal.store),
+            message: "当前车辆已备份。")
+        }
+        actionButton(
+          title: "删除当前车辆", systemImage: "trash",
+          tint: .red,
+          disabled: journal.store.vehicles.count <= 1
+        ) {
+          vehiclePendingDelete = data
+        }
+      }
+      if journal.store.vehicles.count <= 1 {
+        Text("至少需要保留一辆车。")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+    .padding(20)
+    .cardSurface()
+  }
+
+  private func vehicleRow(_ vehicle: WayJournalData) -> some View {
+    let isActive = vehicle.settings.id == journal.store.activeVehicleID
+    return HStack(spacing: 12) {
+      Button {
+        withAnimation(Design.spring(reduceMotion: reduceMotion)) {
+          journal.switchVehicle(id: vehicle.settings.id)
+        }
+      } label: {
+        HStack(spacing: 12) {
+          Image(
+            systemName: isActive
+              ? "checkmark.circle.fill" : "circle"
+          )
+          .foregroundStyle(
+            isActive ? Color.accentColor : Color.secondary
+          )
+          .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(vehicle.settings.carName)
+              .font(.body.weight(isActive ? .semibold : .regular))
+              .lineLimit(1)
+            Text(
+              "油箱 \(Format.fuel(vehicle.settings.tankCapacity)) · \(vehicle.trips.count) 条行程 · \(vehicle.fuelRecords.count) 条加油"
+            )
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          }
+          Spacer(minLength: 4)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(PressableButtonStyle())
+      .accessibilityLabel(
+        "\(vehicle.settings.carName)\(isActive ? "，当前车辆" : "")"
+      )
+      .accessibilityHint(isActive ? "" : "点按切换到这辆车")
+
+      if journal.store.vehicles.count > 1 {
+        Button(role: .destructive) {
+          vehiclePendingDelete = vehicle
+        } label: {
+          Image(systemName: "trash")
+            .frame(width: 36, height: 36)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("删除\(vehicle.settings.carName)")
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 10)
+    .background(
+      isActive
+        ? Color.accentColor.opacity(0.1)
+        : Color.primary.opacity(0.04),
+      in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
+
+  // MARK: Current vehicle
+
+  private var currentVehicleCard: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      SectionTitle(title: "车辆基础信息", systemImage: "car.side")
+      JournalField(
+        label: "车辆名称", text: $carNameText,
+        placeholder: "我的汽车", keyboard: .default)
+      Button {
+        let next = StoreOperations.renameActiveVehicle(
+          data: data, carName: carNameText)
+        journal.commitData(next, message: "车辆设置已更新。")
+      } label: {
+        Label("保存车辆名称", systemImage: "checkmark.circle")
+          .frame(maxWidth: .infinity)
+          .frame(height: 48)
+      }
+      .buttonStyle(.glass)
+      .disabled(
+        carNameText.trimmingCharacters(
+          in: .whitespacesAndNewlines) == data.settings.carName)
+
+      StatRow(
+        title: "油箱容量",
+        value: Format.fuel(data.settings.tankCapacity))
+      Text("油箱容量在新增车辆时确定，后续不可修改。")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+
+      VStack(alignment: .leading, spacing: 8) {
+        Text("油量录入偏好")
+          .font(.subheadline.weight(.medium))
+        Picker(
+          "油量录入偏好",
+          selection: Binding(
+            get: { data.settings.fuelInputPreference },
+            set: { next in
+              var updated = data
+              updated.settings.fuelInputPreference = next
+              updated.settings.updatedAt = ISODate.string(
+                from: Date())
+              journal.commitData(
+                updated, message: "录入偏好已更新。")
+            })
+        ) {
+          ForEach(FuelInputPreference.allCases, id: \.self) {
+            option in
+            Text(option.title).tag(option)
+          }
+        }
+        .pickerStyle(.segmented)
+      }
+
+      if let snapshot = data.settings.initialSnapshot {
+        Divider()
+        VStack(alignment: .leading, spacing: 8) {
+          Text("初始状态")
+            .font(.subheadline.weight(.semibold))
+          StatRow(
+            title: "初始总里程",
+            value: Format.kilometers(snapshot.odometer))
+          StatRow(
+            title: "初始剩余油量",
+            value: Format.fuel(snapshot.fuelRemaining))
+          StatRow(
+            title: "以前加油总花费",
+            value: Format.money(snapshot.historicalFuelTotalCost))
+          StatRow(
+            title: "以前油价估算",
+            value: Format.fuelPrice(snapshot.historicalFuelPrice))
+        }
+      }
+    }
+    .padding(20)
+    .cardSurface()
+  }
+
+  // MARK: Data
+
+  private var dataCard: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      SectionTitle(title: "数据", systemImage: "externaldrive")
+      Text(
+        "数据只保存在本机，不联网、不登录。导出格式与 Web 版一致，可互相导入；导入会新增为车辆，不会覆盖现有数据。"
+      )
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
+        spacing: 12
+      ) {
+        actionButton(
+          title: "导出全部 JSON", systemImage: "square.and.arrow.down"
+        ) {
+          exportStore()
+        }
+        actionButton(
+          title: "导出当前车辆", systemImage: "car.side"
+        ) {
+          exportVehicle()
+        }
+        actionButton(
+          title: "导入为新车", systemImage: "square.and.arrow.up"
+        ) {
+          importError = nil
+          isImporterPresented = true
+        }
+        actionButton(
+          title: "粘贴 JSON 导入", systemImage: "doc.on.clipboard"
+        ) {
+          importError = nil
+          isPasteImportPresented = true
+        }
+        if let shareURL {
+          ShareLink(item: shareURL) {
+            actionLabel(
+              title: "分享全部 JSON",
+              systemImage: "square.and.arrow.up.on.square")
+          }
+          .buttonStyle(PressableButtonStyle())
+        }
+        actionButton(
+          title: "查看源数据", systemImage: "curlybraces"
+        ) {
+          isSourceDataPresented = true
+        }
+      }
+
+      if let importError {
+        WarningBanner(message: importError, isError: true)
+      }
+      if let saveError = journal.saveError {
+        WarningBanner(message: saveError, isError: true)
+      }
+    }
+    .padding(20)
+    .cardSurface()
+  }
+
+  private var aboutCard: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      SectionTitle(title: "说明", systemImage: "info.circle")
+      Text(
+        "本 App 不会自动连接汽车数据。你需要在每次行驶结束后，手动从汽车 App 中读取总里程，以及剩余油量或本次百公里油耗并录入。本 App 根据两次记录之间的差值估算行驶里程、耗油量和油费。"
+      )
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
+      StatRow(
+        title: "车辆数量", value: "\(journal.store.vehicles.count) 辆")
+      StatRow(
+        title: "当前车辆行程", value: "\(data.trips.count) 条")
+      StatRow(
+        title: "当前车辆加油", value: "\(data.fuelRecords.count) 条")
+    }
+    .padding(20)
+    .cardSurface()
+  }
+
+  // MARK: Helpers
+
+  private func actionButton(
+    title: String, systemImage: String, tint: Color = .primary,
+    disabled: Bool = false, action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      actionLabel(title: title, systemImage: systemImage, tint: tint)
+    }
+    .buttonStyle(PressableButtonStyle())
+    .disabled(disabled)
+    .opacity(disabled ? 0.45 : 1)
+  }
+
+  private func actionLabel(
+    title: String, systemImage: String, tint: Color = .primary
+  ) -> some View {
+    Label(title, systemImage: systemImage)
+      .font(.subheadline.weight(.medium))
+      .foregroundStyle(tint)
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .frame(maxWidth: .infinity)
+      .frame(height: 50)
+      .glassEffect(
+        .regular.interactive(),
+        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+  }
+
+  private func deleteVehicle(_ vehicle: WayJournalData) {
+    do {
+      let next = try StoreOperations.deleteVehicle(
+        store: journal.store, vehicleID: vehicle.settings.id)
+      journal.commit(next, message: "车辆已删除。")
+    } catch let error as JournalError {
+      journal.showNotice(error.message)
+    } catch {
+      journal.showNotice("删除失败，请重试。")
+    }
+  }
+
+  private func exportStore() {
+    do {
+      exportDocument = JSONExportDocument(
+        data: try JournalJSON.encodeStore(journal.store))
+      exportFileName = Format.exportFileName()
+      isExporterPresented = true
+    } catch {
+      journal.showNotice("导出失败，请重试。")
+    }
+  }
+
+  private func exportVehicle() {
+    do {
+      exportDocument = JSONExportDocument(
+        data: try JournalJSON.encodeVehicle(data))
+      exportFileName = Format.vehicleExportFileName(
+        carName: data.settings.carName)
+      isExporterPresented = true
+    } catch {
+      journal.showNotice("导出失败，请重试。")
+    }
+  }
+
+  private func refreshShareFile() {
+    guard let data = try? JournalJSON.encodeStore(journal.store) else {
+      shareURL = nil
+      return
+    }
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent(Format.exportFileName())
+    do {
+      try data.write(to: url, options: [.atomic])
+      shareURL = url
+    } catch {
+      shareURL = nil
+    }
+  }
+
+  private func handleImport(_ result: Result<[URL], Error>) {
+    switch result {
+    case .success(let urls):
+      guard let url = urls.first else { return }
+      let accessing = url.startAccessingSecurityScopedResource()
+      defer {
+        if accessing {
+          url.stopAccessingSecurityScopedResource()
+        }
+      }
+      guard let data = try? Data(contentsOf: url),
+        let text = String(data: data, encoding: .utf8)
+      else {
+        importError = "请选择有效的 Way Journal JSON 文件。"
+        return
+      }
+      importJSON(text: text)
+    case .failure:
+      importError = "请选择有效的 Way Journal JSON 文件。"
+    }
+  }
+
+  private func importJSON(text: String) {
+    guard let parsed = DataNormalization.parseStore(jsonText: text)
+    else {
+      importError = "请选择有效的 Way Journal JSON 文件。"
+      return
+    }
+    importError = nil
+    let count = parsed.vehicles.count
+    journal.commit(
+      StoreOperations.importVehicles(
+        store: journal.store, parsed: parsed),
+      message: "\(count) 辆车辆已导入。")
+  }
+}
+
+// MARK: - Export document
+
+struct JSONExportDocument: FileDocument {
+  static var readableContentTypes: [UTType] { [.json] }
+
+  var data: Data
+
+  init(data: Data) {
+    self.data = data
+  }
+
+  init(configuration: ReadConfiguration) throws {
+    data = configuration.file.regularFileContents ?? Data()
+  }
+
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+    FileWrapper(regularFileWithContents: data)
+  }
+}
+
+// MARK: - Add vehicle
+
+struct AddVehicleSheet: View {
+  @Environment(JournalStore.self) private var journal
+  @Environment(\.dismiss) private var dismiss
+
+  @State private var carName = ""
+  @State private var tankCapacityText = ""
+  @State private var errorMessage: String?
+  @State private var errorCount = 0
+  @FocusState private var focusedField: String?
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Design.cardSpacing) {
+          VStack(alignment: .leading, spacing: 16) {
+            Image(systemName: "car.side")
+              .font(.title)
+              .frame(width: 52, height: 52)
+              .background(.thinMaterial, in: Circle())
+              .accessibilityHidden(true)
+            Text("油箱容量创建后不可修改，请确认后再保存。")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+            JournalField(
+              label: "车辆名称", text: $carName,
+              placeholder: "例如 家用车", keyboard: .default
+            )
+            .focused($focusedField, equals: "name")
+            JournalField(
+              label: "油箱容量", text: $tankCapacityText,
+              placeholder: "例如 50", suffix: "L"
+            )
+            .focused($focusedField, equals: "capacity")
+          }
+          .padding(20)
+          .cardSurface()
+
+          if let errorMessage {
+            WarningBanner(message: errorMessage, isError: true)
+          }
+
+          Button {
+            save()
+          } label: {
+            Label("新增车辆", systemImage: "plus.circle.fill")
+              .font(.headline)
+              .frame(maxWidth: .infinity)
+              .frame(height: 54)
+          }
+          .buttonStyle(.glassProminent)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+      }
+      .journalBackground()
+      .navigationTitle("新增车辆")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("完成") { focusedField = nil }
+        }
+      }
+      .sensoryFeedback(.error, trigger: errorCount)
+    }
+    .presentationDetents([.medium, .large])
+  }
+
+  private func save() {
+    focusedField = nil
+    guard let capacity = Format.parseNumber(tankCapacityText) else {
+      errorMessage = "油箱容量必须大于 0。"
+      errorCount += 1
+      return
+    }
+    do {
+      let next = try StoreOperations.addVehicle(
+        store: journal.store, carName: carName,
+        tankCapacity: capacity)
+      journal.commit(next, message: "新车辆已创建。")
+      dismiss()
+    } catch let error as JournalError {
+      errorMessage = error.message
+      errorCount += 1
+    } catch {
+      errorMessage = "暂时无法保存，请检查输入。"
+      errorCount += 1
+    }
+  }
+}
+
+// MARK: - Paste import
+
+private struct PasteImportSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  var onImport: (String) -> Void
+
+  @State private var text = ""
+  @State private var errorMessage: String?
+
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 16) {
+        Text("粘贴 Web 版或本 App 导出的 JSON。导入会新增为车辆，不会覆盖现有数据。")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        TextEditor(text: $text)
+          .font(.caption.monospaced())
+          .padding(10)
+          .background(
+            .thinMaterial,
+            in: RoundedRectangle(
+              cornerRadius: 18, style: .continuous)
+          )
+          .accessibilityLabel("JSON 文本")
+        if let errorMessage {
+          WarningBanner(message: errorMessage, isError: true)
+        }
+        Button {
+          guard
+            DataNormalization.parseStore(jsonText: text) != nil
+          else {
+            errorMessage = "请选择有效的 Way Journal JSON 文件。"
+            return
+          }
+          onImport(text)
+          dismiss()
+        } label: {
+          Label("导入为新车", systemImage: "square.and.arrow.up")
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+        }
+        .buttonStyle(.glassProminent)
+        .disabled(
+          text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty)
+      }
+      .padding(16)
+      .journalBackground()
+      .navigationTitle("粘贴导入")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Button("粘贴") {
+            if let pasted = UIPasteboard.general.string {
+              text = pasted
+              errorMessage = nil
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// MARK: - Source data
+
+private struct SourceDataSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  var vehicle: WayJournalData
+
+  private var sourceText: String {
+    (try? JournalJSON.encodeVehicleText(vehicle)) ?? "源数据读取失败。"
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        Text(sourceText)
+          .font(.caption.monospaced())
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(16)
+          .background(
+            .thinMaterial,
+            in: RoundedRectangle(
+              cornerRadius: 18, style: .continuous)
+          )
+          .padding(16)
+      }
+      .journalBackground()
+      .navigationTitle("当前车辆源数据")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭") { dismiss() }
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Button {
+            UIPasteboard.general.string = sourceText
+          } label: {
+            Label("复制", systemImage: "doc.on.doc")
+          }
+        }
+      }
+    }
+  }
+}

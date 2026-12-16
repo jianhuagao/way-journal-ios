@@ -2,9 +2,12 @@ import SwiftUI
 
 @main
 struct WayJournalApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
+  @State private var journal = JournalStore()
+
+  var body: some Scene {
+    WindowGroup {
+      ContentView()
+        .environment(journal)
     }
+  }
 }

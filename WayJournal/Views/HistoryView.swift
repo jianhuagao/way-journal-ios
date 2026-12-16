@@ -1,0 +1,667 @@
+import SwiftUI
+
+struct HistoryView: View {
+  @Environment(JournalStore.self) private var journal
+  @Binding var selectedTab: AppTab
+
+  private enum Segment: String, CaseIterable {
+    case trips
+    case fuels
+
+    var label: String {
+      switch self {
+      case .trips: "行程记录"
+      case .fuels: "加油记录"
+      }
+    }
+  }
+
+  @State private var segment: Segment = .trips
+  @State private var expandedIDs: Set<String> = []
+  @State private var tripPendingDelete: TripRecord?
+  @State private var fuelPendingDelete: FuelRecord?
+  @State private var tripBeingEdited: TripRecord?
+  @State private var fuelBeingEdited: FuelRecord?
+  @State private var isAddingFuel = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var data: WayJournalData { journal.data }
+  private var visibleTrips: [TripRecord] {
+    Statistics.visibleTrips(data)
+  }
+  private var sortedFuel: [FuelRecord] {
+    Statistics.sortedFuelDescending(data.fuelRecords)
+  }
+  private var latestTrip: TripRecord? {
+    FuelCalculation.latestTrip(data.trips)
+  }
+  private var latestFuel: FuelRecord? {
+    FuelCalculation.latestFuelRecord(data.fuelRecords)
+  }
+
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 12) {
+        Picker("记录类型", selection: $segment) {
+          ForEach(Segment.allCases, id: \.self) { option in
+            Text(option.label).tag(option)
+          }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+
+        if segment == .trips {
+          tripList
+        } else {
+          fuelList
+        }
+      }
+      .journalBackground()
+      .navigationTitle("流水")
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          if segment == .fuels {
+            Button {
+              isAddingFuel = true
+            } label: {
+              Label("新增加油", systemImage: "plus")
+            }
+          } else {
+            Button {
+              selectedTab = .record
+            } label: {
+              Label("新增行程", systemImage: "plus")
+            }
+          }
+        }
+      }
+      .alert(
+        "删除这条行程记录？",
+        isPresented: Binding(
+          get: { tripPendingDelete != nil },
+          set: { if !$0 { tripPendingDelete = nil } })
+      ) {
+        Button("取消", role: .cancel) { tripPendingDelete = nil }
+        Button("确认删除", role: .destructive) {
+          if let tripPendingDelete {
+            deleteTrip(tripPendingDelete)
+          }
+          tripPendingDelete = nil
+        }
+      } message: {
+        Text("关联的随行程加油记录也会一并删除，且无法撤销。")
+      }
+      .alert(
+        "删除这条加油记录？",
+        isPresented: Binding(
+          get: { fuelPendingDelete != nil },
+          set: { if !$0 { fuelPendingDelete = nil } })
+      ) {
+        Button("取消", role: .cancel) { fuelPendingDelete = nil }
+        Button("确认删除", role: .destructive) {
+          if let fuelPendingDelete {
+            deleteFuel(fuelPendingDelete)
+          }
+          fuelPendingDelete = nil
+        }
+      } message: {
+        Text(
+          fuelPendingDelete?.relatedTripID != nil
+            ? "这条加油记录由行程生成，关联的行程记录也会一并删除，且无法撤销。"
+            : "删除后无法撤销。")
+      }
+      .sheet(item: $tripBeingEdited) { trip in
+        RecordView(editingTrip: trip)
+      }
+      .sheet(item: $fuelBeingEdited) { record in
+        FuelRecordEditor(editingRecord: record)
+      }
+      .sheet(isPresented: $isAddingFuel) {
+        FuelRecordEditor()
+      }
+    }
+  }
+
+  // MARK: Trips
+
+  @ViewBuilder
+  private var tripList: some View {
+    let trips = visibleTrips
+    if trips.isEmpty {
+      ScrollView {
+        EmptyStateView(
+          systemImage: "gauge", title: "暂无行程记录",
+          message: "在“记录”页保存行程后会出现在这里。"
+        )
+        .padding(16)
+      }
+    } else {
+      List {
+        ForEach(
+          Statistics.groupHistory(trips, date: \.date)
+        ) { group in
+          Section(group.title) {
+            ForEach(group.records) { trip in
+              tripRow(trip)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .swipeActions(edge: .leading) {
+                  if trip.id == latestTrip?.id {
+                    Button {
+                      tripBeingEdited = trip
+                    } label: {
+                      Label("编辑", systemImage: "pencil")
+                    }
+                    .tint(.blue)
+                  }
+                }
+                .swipeActions(edge: .trailing) {
+                  Button(role: .destructive) {
+                    requestDeleteTrip(trip)
+                  } label: {
+                    Label("删除", systemImage: "trash")
+                  }
+                }
+            }
+          }
+        }
+      }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+    }
+  }
+
+  private func tripRow(_ trip: TripRecord) -> some View {
+    let isLatest = trip.id == latestTrip?.id
+    let isExpanded = expandedIDs.contains(trip.id)
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 12) {
+        Image(systemName: "gauge")
+          .font(.body)
+          .frame(width: 42, height: 42)
+          .background(.thinMaterial, in: Circle())
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 8) {
+            Text(Format.dateOnly(isoString: trip.date))
+              .font(.headline)
+              .lineLimit(1)
+            if isLatest {
+              StatusPill(label: "最新")
+            }
+          }
+          Text(Format.timeOnly(isoString: trip.date))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        if isLatest {
+          Button {
+            tripBeingEdited = trip
+          } label: {
+            Image(systemName: "pencil")
+              .frame(width: 36, height: 36)
+          }
+          .buttonStyle(PressableButtonStyle())
+          .accessibilityLabel("编辑最新行程")
+        }
+      }
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
+        alignment: .leading, spacing: 6
+      ) {
+        summaryText("行驶 \(Format.kilometers(trip.distance))")
+        summaryText(
+          "油耗 \(Format.fuelConsumption(trip.fuelConsumption))")
+        summaryText("花费 \(Format.money(trip.cost))")
+      }
+
+      if let anomaly = Statistics.consumptionAnomalyText(
+        trip: trip, trips: visibleTrips)
+      {
+        StatusPill(label: anomaly, tint: .orange)
+      }
+
+      if isExpanded {
+        VStack(alignment: .leading, spacing: 6) {
+          StatRow(title: "耗油", value: Format.fuel(trip.fuelUsed))
+          StatRow(
+            title: "计费均价",
+            value: Format.fuelPrice(trip.pricePerLiterUsed))
+          StatRow(
+            title: "总里程",
+            value: Format.kilometers(trip.odometer))
+          StatRow(
+            title: "剩余油量",
+            value: Format.fuel(trip.fuelRemaining))
+          if !trip.note.isEmpty {
+            Text(trip.note)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+      }
+
+      expandButton(isExpanded: isExpanded, id: trip.id)
+    }
+    .padding(16)
+    .cardSurface()
+    .accessibilityElement(children: .contain)
+  }
+
+  // MARK: Fuel
+
+  @ViewBuilder
+  private var fuelList: some View {
+    let records = sortedFuel
+    if records.isEmpty {
+      ScrollView {
+        EmptyStateView(
+          systemImage: "fuelpump", title: "暂无加油记录",
+          message: "记录行程时勾选“本次加过油”，或点右上角单独新增。"
+        )
+        .padding(16)
+      }
+    } else {
+      List {
+        ForEach(
+          Statistics.groupHistory(records, date: \.date)
+        ) { group in
+          Section(group.title) {
+            ForEach(group.records) { record in
+              fuelRow(record)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .swipeActions(edge: .leading) {
+                  if record.id == latestFuel?.id,
+                    record.relatedTripID == nil
+                  {
+                    Button {
+                      fuelBeingEdited = record
+                    } label: {
+                      Label("编辑", systemImage: "pencil")
+                    }
+                    .tint(.blue)
+                  }
+                }
+                .swipeActions(edge: .trailing) {
+                  Button(role: .destructive) {
+                    requestDeleteFuel(record)
+                  } label: {
+                    Label("删除", systemImage: "trash")
+                  }
+                }
+            }
+          }
+        }
+      }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+    }
+  }
+
+  private func fuelRow(_ record: FuelRecord) -> some View {
+    let isLatest = record.id == latestFuel?.id
+    let isExpanded = expandedIDs.contains(record.id)
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 12) {
+        Image(systemName: "fuelpump")
+          .font(.body)
+          .frame(width: 42, height: 42)
+          .background(.thinMaterial, in: Circle())
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 8) {
+            Text(Format.dateOnly(isoString: record.date))
+              .font(.headline)
+              .lineLimit(1)
+            if isLatest {
+              StatusPill(label: "最新")
+            }
+          }
+          Text(Format.timeOnly(isoString: record.date))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        if isLatest, record.relatedTripID == nil {
+          Button {
+            fuelBeingEdited = record
+          } label: {
+            Image(systemName: "pencil")
+              .frame(width: 36, height: 36)
+          }
+          .buttonStyle(PressableButtonStyle())
+          .accessibilityLabel("编辑最新加油记录")
+        }
+      }
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
+        alignment: .leading, spacing: 6
+      ) {
+        summaryText("加油 \(Format.fuel(record.fuelAdded))")
+        summaryText("总金额 \(Format.money(record.totalCost))")
+        summaryText("油价 \(Format.fuelPrice(record.pricePerLiter))")
+      }
+
+      if let anomaly = Statistics.fuelPriceAnomalyText(
+        record: record, records: sortedFuel)
+      {
+        StatusPill(label: anomaly, tint: .orange)
+      }
+
+      if isExpanded {
+        VStack(alignment: .leading, spacing: 6) {
+          StatRow(
+            title: "总里程",
+            value: Format.kilometers(record.odometer))
+          StatRow(
+            title: "加油后剩余",
+            value: Format.fuel(record.fuelRemainingAfter))
+          if !record.station.isEmpty {
+            Text(record.station)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+          if record.relatedTripID != nil {
+            Text("随行程估算加油")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          } else if !record.note.isEmpty {
+            Text(record.note)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+          }
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+      }
+
+      expandButton(isExpanded: isExpanded, id: record.id)
+    }
+    .padding(16)
+    .cardSurface()
+    .accessibilityElement(children: .contain)
+  }
+
+  private func summaryText(_ text: String) -> some View {
+    Text(text)
+      .font(.subheadline.monospacedDigit())
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+  }
+
+  private func expandButton(isExpanded: Bool, id: String) -> some View {
+    Button {
+      withAnimation(Design.spring(reduceMotion: reduceMotion)) {
+        if isExpanded {
+          expandedIDs.remove(id)
+        } else {
+          expandedIDs.insert(id)
+        }
+      }
+    } label: {
+      HStack(spacing: 4) {
+        Text(isExpanded ? "收起详情" : "展开详情")
+        Image(systemName: "chevron.down")
+          .rotationEffect(.degrees(isExpanded ? 180 : 0))
+      }
+      .font(.caption.weight(.medium))
+      .foregroundStyle(.secondary)
+      .frame(minHeight: 32)
+    }
+    .buttonStyle(PressableButtonStyle())
+    .accessibilityLabel(isExpanded ? "收起详情" : "展开详情")
+  }
+
+  // MARK: Actions
+
+  private func requestDeleteTrip(_ trip: TripRecord) {
+    guard trip.id == latestTrip?.id else {
+      journal.showNotice(StoreOperations.deleteLatestOnlyMessage)
+      return
+    }
+    tripPendingDelete = trip
+  }
+
+  private func requestDeleteFuel(_ record: FuelRecord) {
+    guard record.id == latestFuel?.id else {
+      journal.showNotice(StoreOperations.deleteLatestOnlyMessage)
+      return
+    }
+    if let relatedTripID = record.relatedTripID,
+      let related = data.trips.first(where: { $0.id == relatedTripID }),
+      related.id != latestTrip?.id
+    {
+      journal.showNotice(StoreOperations.deleteLatestOnlyMessage)
+      return
+    }
+    fuelPendingDelete = record
+  }
+
+  private func deleteTrip(_ trip: TripRecord) {
+    do {
+      let next = try StoreOperations.deleteTrip(
+        data: data, tripID: trip.id)
+      journal.commitData(next, message: "行程记录已删除。")
+    } catch let error as JournalError {
+      journal.showNotice(error.message)
+    } catch {
+      journal.showNotice("删除失败，请重试。")
+    }
+  }
+
+  private func deleteFuel(_ record: FuelRecord) {
+    do {
+      let next = try StoreOperations.deleteFuelRecord(
+        data: data, recordID: record.id)
+      journal.commitData(next, message: "加油记录已删除。")
+    } catch let error as JournalError {
+      journal.showNotice(error.message)
+    } catch {
+      journal.showNotice("删除失败，请重试。")
+    }
+  }
+}
+
+// MARK: - Standalone fuel record editor
+
+struct FuelRecordEditor: View {
+  @Environment(JournalStore.self) private var journal
+  @Environment(\.dismiss) private var dismiss
+
+  var editingRecord: FuelRecord?
+
+  @State private var date: Date
+  @State private var odometerText: String
+  @State private var fuelAddedText: String
+  @State private var totalCostText: String
+  @State private var remainingAfterText: String
+  @State private var stationText: String
+  @State private var noteText: String
+  @State private var errorMessage: String?
+  @State private var errorCount = 0
+  @FocusState private var focusedField: String?
+
+  init(editingRecord: FuelRecord? = nil) {
+    self.editingRecord = editingRecord
+    _date = State(
+      initialValue: editingRecord.flatMap { ISODate.parse($0.date) }
+        ?? Date())
+    _odometerText = State(
+      initialValue: editingRecord.map {
+        Format.editableNumber($0.odometer)
+      } ?? "")
+    _fuelAddedText = State(
+      initialValue: editingRecord.map {
+        Format.editableNumber($0.fuelAdded)
+      } ?? "")
+    _totalCostText = State(
+      initialValue: editingRecord.map {
+        Format.editableNumber($0.totalCost)
+      } ?? "")
+    _remainingAfterText = State(
+      initialValue: editingRecord.map {
+        Format.editableNumber($0.fuelRemainingAfter)
+      } ?? "")
+    _stationText = State(initialValue: editingRecord?.station ?? "")
+    _noteText = State(initialValue: editingRecord?.note ?? "")
+  }
+
+  private var input: StoreOperations.FuelInput {
+    StoreOperations.FuelInput(
+      date: date,
+      odometer: Format.parseNumber(odometerText),
+      fuelAdded: Format.parseNumber(fuelAddedText),
+      totalCost: Format.parseNumber(totalCostText),
+      fuelRemainingAfter: Format.parseNumber(remainingAfterText),
+      station: stationText.trimmingCharacters(
+        in: .whitespacesAndNewlines),
+      note: noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+    )
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: Design.cardSpacing) {
+          VStack(alignment: .leading, spacing: 16) {
+            SectionTitle(
+              title: editingRecord == nil
+                ? "新增加油" : "编辑加油",
+              systemImage: "fuelpump")
+            DatePicker(
+              "记录时间", selection: $date,
+              displayedComponents: [.date, .hourAndMinute]
+            )
+            .font(.subheadline.weight(.medium))
+            JournalField(
+              label: "加油时总里程", text: $odometerText,
+              placeholder: latestTripOdometerPlaceholder,
+              suffix: "km"
+            )
+            .focused($focusedField, equals: "odometer")
+            JournalField(
+              label: "加油升数", text: $fuelAddedText,
+              placeholder: "例如 20", suffix: "L"
+            )
+            .focused($focusedField, equals: "added")
+            JournalField(
+              label: "加油总价", text: $totalCostText,
+              placeholder: "例如 180", suffix: "¥"
+            )
+            .focused($focusedField, equals: "cost")
+            if let added = Format.parseNumber(fuelAddedText),
+              added > 0,
+              let cost = Format.parseNumber(totalCostText)
+            {
+              StatRow(
+                title: "自动计算油价",
+                value: Format.fuelPrice(cost / added))
+            }
+            JournalField(
+              label: "加油后剩余油量",
+              text: $remainingAfterText,
+              placeholder: suggestedRemainingPlaceholder,
+              suffix: "L"
+            )
+            .focused($focusedField, equals: "remaining")
+            JournalField(
+              label: "加油站（可选）", text: $stationText,
+              placeholder: "例如 中石化", keyboard: .default
+            )
+            .focused($focusedField, equals: "station")
+            JournalField(
+              label: "备注（可选）", text: $noteText,
+              placeholder: "", keyboard: .default
+            )
+            .focused($focusedField, equals: "note")
+          }
+          .padding(20)
+          .cardSurface()
+
+          if let errorMessage {
+            WarningBanner(message: errorMessage, isError: true)
+          }
+
+          Button {
+            save()
+          } label: {
+            Label(
+              editingRecord == nil ? "保存" : "保存修改",
+              systemImage: "checkmark.circle.fill"
+            )
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+          }
+          .buttonStyle(.glassProminent)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+      }
+      .journalBackground()
+      .navigationTitle(editingRecord == nil ? "新增加油" : "编辑加油")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("完成") { focusedField = nil }
+        }
+      }
+      .sensoryFeedback(.error, trigger: errorCount)
+    }
+  }
+
+  private var latestTripOdometerPlaceholder: String {
+    FuelCalculation.latestTrip(journal.data.trips).map {
+      "上次 \(Format.kilometers($0.odometer))"
+    } ?? "例如 13642"
+  }
+
+  private var suggestedRemainingPlaceholder: String {
+    let latest = FuelCalculation.latestTrip(journal.data.trips)
+    let added = Format.parseNumber(fuelAddedText) ?? 0
+    guard let latest else { return "例如 45" }
+    let suggested = min(
+      latest.fuelRemaining + added,
+      journal.data.settings.tankCapacity)
+    return "约 \(Format.fuel(suggested))"
+  }
+
+  private func save() {
+    focusedField = nil
+    if let problem = StoreOperations.validateFuelInput(
+      data: journal.data, input: input)
+    {
+      errorMessage = problem
+      errorCount += 1
+      return
+    }
+    do {
+      let next = try StoreOperations.saveFuelRecord(
+        data: journal.data, input: input,
+        editingRecordID: editingRecord?.id)
+      journal.commitData(
+        next,
+        message: editingRecord == nil
+          ? "加油记录已保存。" : "加油记录已更新。")
+      dismiss()
+    } catch let error as JournalError {
+      errorMessage = error.message
+      errorCount += 1
+    } catch {
+      errorMessage = "暂时无法保存，请检查输入。"
+      errorCount += 1
+    }
+  }
+}
