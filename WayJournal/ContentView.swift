@@ -10,6 +10,7 @@ enum AppTab: Hashable {
 
 struct ContentView: View {
   @Environment(JournalStore.self) private var journal
+  @Environment(BackgroundStore.self) private var background
   @State private var selectedTab: AppTab = .dashboard
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -48,6 +49,7 @@ struct ContentView: View {
     .sensoryFeedback(.success, trigger: journal.notice) { _, new in
       new != nil
     }
+    .preferredColorScheme(background.effectiveColorScheme)
   }
 }
 

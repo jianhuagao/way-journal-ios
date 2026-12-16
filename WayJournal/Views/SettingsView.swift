@@ -153,6 +153,23 @@ struct SettingsView: View {
           Slider(value: Bindable(background).dimming, in: 0...0.8)
             .accessibilityLabel("背景图遮罩强度")
         }
+
+        VStack(alignment: .leading, spacing: 6) {
+          Text("背景上的文字")
+            .font(.subheadline)
+          Picker(
+            "背景上的文字",
+            selection: Bindable(background).textStyle
+          ) {
+            ForEach(BackgroundTextStyle.allCases, id: \.self) { style in
+              Text(style.label).tag(style)
+            }
+          }
+          .pickerStyle(.segmented)
+          Text("自动会按背景图明暗切换白色/黑色文字；也可以手动固定。")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        }
       }
 
       LazyVGrid(
