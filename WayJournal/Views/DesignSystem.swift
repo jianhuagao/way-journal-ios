@@ -66,18 +66,12 @@ extension View {
     }
   }
 
+  /// Same Liquid Glass surface as the dashboard hero card, used by
+  /// every card in the app.
   func cardSurface() -> some View {
-    background(
-      .regularMaterial,
-      in: RoundedRectangle(
-        cornerRadius: Design.cornerRadius, style: .continuous)
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: Design.cornerRadius, style: .continuous
-      )
-      .strokeBorder(.primary.opacity(0.06), lineWidth: 1)
-    }
+    glassEffect(
+      .regular,
+      in: RoundedRectangle(cornerRadius: 28, style: .continuous))
   }
 
   /// Staggered entrance: rise + fade, one beat apart. Disabled under
@@ -210,8 +204,8 @@ struct MetricView: View {
       alignment: .topLeading
     )
     .padding(14)
-    .background(
-      .thinMaterial,
+    .glassEffect(
+      .regular,
       in: RoundedRectangle(cornerRadius: 18, style: .continuous)
     )
     .accessibilityElement(children: .combine)

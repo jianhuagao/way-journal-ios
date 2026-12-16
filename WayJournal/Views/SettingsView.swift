@@ -427,23 +427,17 @@ struct SettingsView: View {
     }
     .padding(20)
     .cardSurface()
-    .fileImporter(
-      isPresented: $isSyncFolderPresented,
-      allowedContentTypes: [.folder],
-      allowsMultipleSelection: false
-    ) { result in
-      switch result {
-      case .success(let urls):
-        if let url = urls.first {
-          if sync.enable(folderURL: url) {
-            journal.showNotice("同步已开启。")
-          } else {
-            journal.showNotice("无法使用所选文件夹，请重新选择。")
-          }
+    .sheet(isPresented: $isSyncFolderPresented) {
+      FolderPicker { url in
+        isSyncFolderPresented = false
+        guard let url else { return }
+        if sync.enable(folderURL: url) {
+          journal.showNotice("同步已开启。")
+        } else {
+          journal.showNotice("无法使用所选文件夹，请重新选择。")
         }
-      case .failure:
-        journal.showNotice("未选择同步文件夹。")
       }
+      .ignoresSafeArea()
     }
   }
 
@@ -874,6 +868,54 @@ private struct SourceDataSheet: View {
           }
         }
       }
+    }
+  }
+}
+
+/// UIKit folder picker. SwiftUI's `fileImporter` with `.folder`
+/// alongside another importer in the same hierarchy can leave the
+/// system picker's confirm button unresponsive, so folder picking
+/// goes through `UIDocumentPickerViewController` directly.
+private struct FolderPicker: UIViewControllerRepresentable {
+  var onPick: (URL?) -> Void
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(onPick: onPick)
+  }
+
+  func makeUIViewController(context: Context)
+    -> UIDocumentPickerViewController
+  {
+    let picker = UIDocumentPickerViewController(
+      forOpeningContentTypes: [.folder], asCopy: false)
+    picker.delegate = context.coordinator
+    picker.allowsMultipleSelection = false
+    picker.shouldShowFileExtensions = false
+    return picker
+  }
+
+  func updateUIViewController(
+    _ controller: UIDocumentPickerViewController, context: Context
+  ) {}
+
+  final class Coordinator: NSObject, UIDocumentPickerDelegate {
+    private let onPick: (URL?) -> Void
+
+    init(onPick: @escaping (URL?) -> Void) {
+      self.onPick = onPick
+    }
+
+    func documentPicker(
+      _ controller: UIDocumentPickerViewController,
+      didPickDocumentsAt urls: [URL]
+    ) {
+      onPick(urls.first)
+    }
+
+    func documentPickerWasCancelled(
+      _ controller: UIDocumentPickerViewController
+    ) {
+      onPick(nil)
     }
   }
 }
