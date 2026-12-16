@@ -106,9 +106,9 @@ struct RecordView: View {
       let upper = bounds.upper ?? .distantFuture
       return lower...max(lower, upper)
     }
-    return
-      (latestTrip.flatMap { ISODate.parse($0.date) }
-      ?? .distantPast)...
+    let lower =
+      latestTrip.flatMap { ISODate.parse($0.date) } ?? .distantPast
+    return lower...Date.distantFuture
   }
 
   private var parsedOdometer: Double? {
