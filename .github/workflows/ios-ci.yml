@@ -3,11 +3,12 @@ name: iOS CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-ci-${{ github.ref }}
@@ -89,3 +90,22 @@ jobs:
           path: WayJournal-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish IPA to GitHub Releases
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Unsigned IPA for sideloading (ad-hoc placeholder signature; your sideload tool will re-sign). Built from commit $GITHUB_SHA. iOS 26+."
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            gh release create "$GITHUB_REF_NAME" WayJournal-unsigned.ipa \
+              --title "Way Journal $GITHUB_REF_NAME" \
+              --notes "$NOTES"
+          else
+            gh release delete latest --yes --cleanup-tag || true
+            gh release create latest WayJournal-unsigned.ipa \
+              --title "Way Journal (latest build)" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
