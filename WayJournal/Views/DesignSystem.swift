@@ -204,8 +204,8 @@ struct MetricView: View {
       alignment: .topLeading
     )
     .padding(14)
-    .glassEffect(
-      .regular,
+    .background(
+      .thinMaterial,
       in: RoundedRectangle(cornerRadius: 18, style: .continuous)
     )
     .accessibilityElement(children: .combine)

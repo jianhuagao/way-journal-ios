@@ -119,6 +119,8 @@ struct HistoryView: View {
           }
         }
         .pickerStyle(.segmented)
+        .padding(16)
+        .cardSurface()
         .padding(.horizontal, 16)
         .padding(.top, 8)
 
