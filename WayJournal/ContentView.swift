@@ -49,7 +49,8 @@ struct ContentView: View {
     .sensoryFeedback(.success, trigger: journal.notice) { _, new in
       new != nil
     }
-    .preferredColorScheme(background.effectiveColorScheme)
+    .environment(
+      \.backgroundTextColor, background.resolvedTextColor)
   }
 }
 

@@ -23,6 +23,38 @@ enum Design {
   }
 }
 
+private struct BackgroundTextColorKey: EnvironmentKey {
+  static let defaultValue: Color? = nil
+}
+
+extension EnvironmentValues {
+  /// Colour for text directly on the background image, if any.
+  var backgroundTextColor: Color? {
+    get { self[BackgroundTextColorKey.self] }
+    set { self[BackgroundTextColorKey.self] = newValue }
+  }
+}
+
+extension View {
+  /// Apply the background text colour to text that sits directly on
+  /// the background image (not on cards).
+  func backgroundText() -> some View {
+    modifier(BackgroundTextModifier())
+  }
+}
+
+private struct BackgroundTextModifier: ViewModifier {
+  @Environment(\.backgroundTextColor) private var color
+
+  func body(content: Content) -> some View {
+    if let color {
+      content.foregroundStyle(color)
+    } else {
+      content
+    }
+  }
+}
+
 extension View {
   /// App background: a quiet blue-grey wash in light mode, the web
   /// version's deep navy in dark mode. Content sits on materials and

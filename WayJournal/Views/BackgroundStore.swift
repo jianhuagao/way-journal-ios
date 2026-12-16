@@ -30,6 +30,7 @@ final class BackgroundStore {
     didSet {
       UserDefaults.standard.set(
         textStyle.rawValue, forKey: Self.textStyleKey)
+      applyBarTextColors()
     }
   }
   /// Overlay strength over the image so text stays readable.
@@ -65,6 +66,7 @@ final class BackgroundStore {
       image = UIImage(data: data)
       averageLuminance = Self.luminance(of: data)
     }
+    applyBarTextColors()
   }
 
   var hasImage: Bool { image != nil }
@@ -83,25 +85,40 @@ final class BackgroundStore {
     }
     image = UIImage(data: downscaled)
     averageLuminance = Self.luminance(of: downscaled)
+    applyBarTextColors()
     return image != nil
   }
 
   func clearImage() {
     try? FileManager.default.removeItem(at: fileURL)
     image = nil
+    applyBarTextColors()
   }
 
-  /// Colour scheme that keeps text readable over the background:
-  /// white text (dark scheme) on dark images, black text (light
-  /// scheme) on light ones. Nil when no image is set, so the system
-  /// appearance applies.
-  var effectiveColorScheme: ColorScheme? {
+  /// Colour for text that sits directly on the background image
+  /// (navigation titles, tab labels, list section headers). Cards
+  /// and materials are deliberately untouched. Nil when no image
+  /// is set, so system colours apply.
+  var resolvedTextColor: Color? {
     guard image != nil else { return nil }
     switch textStyle {
-    case .white: return .dark
-    case .black: return .light
-    case .auto: return averageLuminance < 0.5 ? .dark : .light
+    case .white: return .white
+    case .black: return .black
+    case .auto: return averageLuminance < 0.5 ? .white : .black
     }
+  }
+
+  /// Navigation/tab bar text follows the same colour, via the
+  /// appearance proxies so bar materials stay system-standard.
+  func applyBarTextColors() {
+    let uiColor: UIColor? = resolvedTextColor.map { UIColor($0) }
+    let attributes: [NSAttributedString.Key: Any]? = uiColor.map {
+      [.foregroundColor: $0]
+    }
+    UINavigationBar.appearance().titleTextAttributes = attributes
+    UINavigationBar.appearance().largeTitleTextAttributes = attributes
+    UITabBar.appearance().unselectedItemTintColor =
+      uiColor?.withAlphaComponent(0.75)
   }
 
   /// Sample the image at 32x32 and average perceived luminance.

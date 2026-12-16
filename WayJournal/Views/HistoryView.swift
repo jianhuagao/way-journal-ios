@@ -148,7 +148,7 @@ struct HistoryView: View {
         ForEach(
           Statistics.groupHistory(trips, date: \.date)
         ) { group in
-          Section(group.title) {
+          Section {
             ForEach(group.records) { trip in
               tripRow(trip, anomaly: anomalies[trip.id])
                 .listRowBackground(Color.clear)
@@ -179,6 +179,9 @@ struct HistoryView: View {
                   }
                 }
             }
+          } header: {
+            Text(group.title)
+              .backgroundText()
           }
         }
       }
@@ -351,7 +354,7 @@ struct HistoryView: View {
         ForEach(
           Statistics.groupHistory(records, date: \.date)
         ) { group in
-          Section(group.title) {
+          Section {
             ForEach(group.records) { record in
               fuelRow(record, anomaly: anomalies[record.id])
                 .listRowBackground(Color.clear)
@@ -382,6 +385,9 @@ struct HistoryView: View {
                   }
                 }
             }
+          } header: {
+            Text(group.title)
+              .backgroundText()
           }
         }
       }
