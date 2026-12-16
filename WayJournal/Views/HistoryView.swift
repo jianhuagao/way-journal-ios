@@ -855,7 +855,7 @@ struct DateEditSheet: View {
       return
         "这条记录当前的时间晚于下一条记录（\(Format.dateTime(isoString: ISODate.string(from: upper)))），保存前请往前调整。可一直往前调。"
     }
-    switch (target.bounds.lower, target.bounds.upper) {
+    return switch (target.bounds.lower, target.bounds.upper) {
     case (nil, nil):
       "这是唯一一条记录，时间可任意调整。"
     case (nil, let upper?):
