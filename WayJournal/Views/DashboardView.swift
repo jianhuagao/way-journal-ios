@@ -197,7 +197,10 @@ struct DashboardView: View {
       }
       if let trip = figures.latestDrivingTrip {
         LazyVGrid(
-          columns: [GridItem(.adaptive(minimum: 140), spacing: 12)],
+          columns: [
+            GridItem(.flexible(), spacing: 12),
+            GridItem(.flexible(), spacing: 12),
+          ],
           spacing: 12
         ) {
           MetricView(
@@ -217,7 +220,7 @@ struct DashboardView: View {
                 ? trip.cost / trip.distance : 0))
           MetricView(
             title: "记录时间",
-            value: Format.dateTime(isoString: trip.date))
+            value: Format.monthDay(isoString: trip.date))
         }
       } else {
         Text("暂无行驶记录，完成初始数据后再记录一次行程即可。")

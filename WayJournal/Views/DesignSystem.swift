@@ -205,7 +205,10 @@ struct MetricView: View {
         .minimumScaleFactor(0.7)
         .contentTransition(.numericText())
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(
+      maxWidth: .infinity, maxHeight: .infinity,
+      alignment: .topLeading
+    )
     .padding(14)
     .background(
       .thinMaterial,

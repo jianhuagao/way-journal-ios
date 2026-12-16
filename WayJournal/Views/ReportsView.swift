@@ -136,18 +136,16 @@ struct ReportsView: View {
       ) {
         MetricView(
           title: "行驶里程",
-          value: Format.kilometers(stats.distance), tint: .blue)
+          value: Format.kilometers(stats.distance))
         MetricView(
           title: "平均油耗",
-          value: Format.fuelConsumption(displayConsumption),
-          tint: .green)
+          value: Format.fuelConsumption(displayConsumption))
         MetricView(
           title: "估算油费",
-          value: Format.money(stats.cost),
-          tint: .purple)
+          value: Format.money(stats.cost))
         MetricView(
           title: "每公里成本",
-          value: Format.costPerKm(stats.costPerKm), tint: .orange)
+          value: Format.costPerKm(stats.costPerKm))
       }
       .staggeredEntrance(index: 1, appeared: appeared)
 
@@ -285,20 +283,17 @@ struct ReportsView: View {
         title: "平均加油量",
         value: records.isEmpty
           ? "--"
-          : Format.fuel(totalAdded / Double(records.count)),
-        tint: .green)
+          : Format.fuel(totalAdded / Double(records.count)))
       MetricView(
         title: "平均单次花费",
         value: records.isEmpty
           ? "--"
-          : Format.money(totalSpend / Double(records.count)),
-        tint: .purple)
+          : Format.money(totalSpend / Double(records.count)))
       MetricView(
         title: historicalSpend > 0 ? "实际加油金额（含初始）" : "实际加油金额",
-        value: Format.money(totalSpend + historicalSpend),
-        tint: .orange)
+        value: Format.money(totalSpend + historicalSpend))
       MetricView(
-        title: "加油次数", value: "\(records.count) 次", tint: .blue)
+        title: "加油次数", value: "\(records.count) 次")
     }
     .staggeredEntrance(index: 1, appeared: appeared)
 

@@ -52,6 +52,12 @@ enum Format {
     return formatter("HH:mm").string(from: date)
   }
 
+  /// `12月16日` in the local time zone.
+  static func monthDay(isoString: String) -> String {
+    guard let date = ISODate.parse(isoString) else { return isoString }
+    return formatter("M月d日").string(from: date)
+  }
+
   static func shortDate(isoString: String) -> String {
     guard let date = ISODate.parse(isoString) else { return isoString }
     return formatter("MM-dd").string(from: date)
