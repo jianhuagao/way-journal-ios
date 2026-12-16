@@ -23,11 +23,13 @@ struct HistoryView: View {
   @State private var tripBeingEdited: TripRecord?
   @State private var fuelBeingEdited: FuelRecord?
   @State private var isAddingFuel = false
+  @State private var dateEditTarget: DateEditTarget?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var data: WayJournalData { journal.data }
-  private var visibleTrips: [TripRecord] {
-    Statistics.visibleTrips(data)
+  /// All trips including the initial baseline, newest first.
+  private var allTrips: [TripRecord] {
+    Statistics.sortedTripsDescending(data.trips)
   }
   private var sortedFuel: [FuelRecord] {
     Statistics.sortedFuelDescending(data.fuelRecords)
@@ -120,6 +122,9 @@ struct HistoryView: View {
       .sheet(isPresented: $isAddingFuel) {
         FuelRecordEditor()
       }
+      .sheet(item: $dateEditTarget) { target in
+        DateEditSheet(target: target)
+      }
     }
   }
 
@@ -127,7 +132,7 @@ struct HistoryView: View {
 
   @ViewBuilder
   private var tripList: some View {
-    let trips = visibleTrips
+    let trips = allTrips
     if trips.isEmpty {
       ScrollView {
         EmptyStateView(
@@ -137,7 +142,8 @@ struct HistoryView: View {
         .padding(16)
       }
     } else {
-      let anomalies = Statistics.consumptionAnomalyTexts(trips: trips)
+      let anomalies = Statistics.consumptionAnomalyTexts(
+        trips: Statistics.visibleTrips(data))
       List {
         ForEach(
           Statistics.groupHistory(trips, date: \.date)
@@ -148,7 +154,15 @@ struct HistoryView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .swipeActions(edge: .leading) {
-                  if trip.id == latestTrip?.id {
+                  Button {
+                    beginDateEdit(trip: trip)
+                  } label: {
+                    Label("改时间", systemImage: "clock")
+                  }
+                  .tint(.indigo)
+                  if trip.id == latestTrip?.id,
+                    !isBaseline(trip)
+                  {
                     Button {
                       tripBeingEdited = trip
                     } label: {
@@ -173,7 +187,74 @@ struct HistoryView: View {
     }
   }
 
+  private func isBaseline(_ trip: TripRecord) -> Bool {
+    Statistics.isInitialSnapshotTrip(
+      settings: data.settings, trip: trip)
+  }
+
+  @ViewBuilder
   private func tripRow(_ trip: TripRecord, anomaly: String?) -> some View {
+    if isBaseline(trip), let snapshot = data.settings.initialSnapshot {
+      baselineRow(trip, snapshot: snapshot)
+    } else {
+      drivingTripRow(trip, anomaly: anomaly)
+    }
+  }
+
+  private func baselineRow(
+    _ trip: TripRecord, snapshot: InitialVehicleSnapshot
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .top, spacing: 12) {
+        Image(systemName: "flag.checkered")
+          .font(.body)
+          .frame(width: 42, height: 42)
+          .background(.thinMaterial, in: Circle())
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 8) {
+            Text(Format.dateOnly(isoString: trip.date))
+              .font(.headline)
+              .lineLimit(1)
+            StatusPill(label: "初始基线")
+          }
+          Text(Format.timeOnly(isoString: trip.date))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button {
+          beginDateEdit(trip: trip)
+        } label: {
+          Image(systemName: "clock")
+            .frame(width: 36, height: 36)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityLabel("修改初始基线时间")
+      }
+
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
+        alignment: .leading, spacing: 6
+      ) {
+        summaryText("总里程 \(Format.kilometers(snapshot.odometer))")
+        summaryText(
+          "历史油费 \(Format.money(snapshot.historicalFuelTotalCost))")
+        summaryText("剩余油量 \(Format.fuel(snapshot.fuelRemaining))")
+      }
+
+      Text("初始里程与历史油费只计入报表「全部」，不计入本月/上月/一年。左滑可修改时间，可一直往前调。")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+    .padding(16)
+    .cardSurface()
+    .accessibilityElement(children: .contain)
+  }
+
+  private func drivingTripRow(
+    _ trip: TripRecord, anomaly: String?
+  ) -> some View {
     let isLatest = trip.id == latestTrip?.id
     let isExpanded = expandedIDs.contains(trip.id)
     return VStack(alignment: .leading, spacing: 10) {
@@ -276,6 +357,12 @@ struct HistoryView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .swipeActions(edge: .leading) {
+                  Button {
+                    beginDateEdit(record: record)
+                  } label: {
+                    Label("改时间", systemImage: "clock")
+                  }
+                  .tint(.indigo)
                   if record.id == latestFuel?.id,
                     record.relatedTripID == nil
                   {
@@ -417,6 +504,29 @@ struct HistoryView: View {
   }
 
   // MARK: Actions
+
+  private func beginDateEdit(trip: TripRecord) {
+    guard
+      let bounds = StoreOperations.tripDateEditBounds(
+        data: data, tripID: trip.id),
+      let current = ISODate.parse(trip.date)
+    else { return }
+    dateEditTarget = DateEditTarget(
+      id: trip.id, kind: .trip,
+      title: isBaseline(trip) ? "修改初始基线时间" : "修改行程时间",
+      currentDate: current, bounds: bounds)
+  }
+
+  private func beginDateEdit(record: FuelRecord) {
+    guard
+      let bounds = StoreOperations.fuelDateEditBounds(
+        data: data, recordID: record.id),
+      let current = ISODate.parse(record.date)
+    else { return }
+    dateEditTarget = DateEditTarget(
+      id: record.id, kind: .fuel, title: "修改加油时间",
+      currentDate: current, bounds: bounds)
+  }
 
   private func requestDeleteTrip(_ trip: TripRecord) {
     guard trip.id == latestTrip?.id else {
@@ -660,6 +770,120 @@ struct FuelRecordEditor: View {
     } catch {
       errorMessage = "暂时无法保存，请检查输入。"
       errorCount += 1
+    }
+  }
+}
+
+// MARK: - Date editing
+
+struct DateEditTarget: Identifiable {
+  enum Kind {
+    case trip
+    case fuel
+  }
+
+  var id: String
+  var kind: Kind
+  var title: String
+  var currentDate: Date
+  var bounds: StoreOperations.DateEditBounds
+}
+
+/// Edit only a record's time, constrained between its neighbours on
+/// the timeline so record order never changes.
+struct DateEditSheet: View {
+  @Environment(JournalStore.self) private var journal
+  @Environment(\.dismiss) private var dismiss
+
+  var target: DateEditTarget
+  @State private var date: Date
+  @State private var errorMessage: String?
+
+  init(target: DateEditTarget) {
+    self.target = target
+    // Legacy data can sit outside its bounds (e.g. an initial
+    // baseline typed in after the first trip); start clamped inside.
+    var initial = target.currentDate
+    if let upper = target.bounds.upper, initial > upper {
+      initial = upper
+    }
+    if let lower = target.bounds.lower, initial < lower {
+      initial = lower
+    }
+    _date = State(initialValue: initial)
+  }
+
+  private var range: ClosedRange<Date> {
+    let lower = target.bounds.lower ?? .distantPast
+    let upper = target.bounds.upper ?? .distantFuture
+    return lower...max(lower, upper)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          DatePicker(
+            "记录时间", selection: $date, in: range,
+            displayedComponents: [.date, .hourAndMinute])
+        } footer: {
+          Text(boundsDescription)
+        }
+        if let errorMessage {
+          Section {
+            Text(errorMessage)
+              .foregroundStyle(.red)
+          }
+        }
+      }
+      .navigationTitle(target.title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("保存") { save() }
+        }
+      }
+    }
+    .presentationDetents([.medium])
+  }
+
+  private var boundsDescription: String {
+    if let upper = target.bounds.upper, target.currentDate > upper {
+      return
+        "这条记录当前的时间晚于下一条记录（\(Format.dateTime(isoString: ISODate.string(from: upper)))），保存前请往前调整。可一直往前调。"
+    }
+    switch (target.bounds.lower, target.bounds.upper) {
+    case (nil, nil):
+      "这是唯一一条记录，时间可任意调整。"
+    case (nil, let upper?):
+      "可一直往前调，但不能晚于下一条记录（\(Format.dateTime(isoString: ISODate.string(from: upper)))）。"
+    case (let lower?, nil):
+      "不能早于上一条记录（\(Format.dateTime(isoString: ISODate.string(from: lower)))）。"
+    case (let lower?, let upper?):
+      "只能在上一条（\(Format.dateTime(isoString: ISODate.string(from: lower))))与下一条（\(Format.dateTime(isoString: ISODate.string(from: upper))))之间调整，记录顺序不会改变。"
+    }
+  }
+
+  private func save() {
+    do {
+      let next: WayJournalData
+      switch target.kind {
+      case .trip:
+        next = try StoreOperations.updateTripDate(
+          data: journal.data, tripID: target.id, newDate: date)
+      case .fuel:
+        next = try StoreOperations.updateFuelRecordDate(
+          data: journal.data, recordID: target.id, newDate: date)
+      }
+      journal.commitData(next, message: "记录时间已更新。")
+      dismiss()
+    } catch let error as JournalError {
+      errorMessage = error.message
+    } catch {
+      errorMessage = "暂时无法保存，请重试。"
     }
   }
 }

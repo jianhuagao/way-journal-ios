@@ -619,4 +619,179 @@ enum StoreOperations {
     }
     return next
   }
+
+  // MARK: Date editing
+  //
+  // A record's time may move only between its neighbours on the
+  // unified trip+fuel timeline, so ordering (and therefore every
+  // distance/cost calculation) is preserved; only period attribution
+  // changes. The initial baseline is the exception: it may move
+  // arbitrarily far into the past, bounded above by the first real
+  // record, because its stored time is when it was typed in, not
+  // when the baseline actually applied.
+
+  struct DateEditBounds: Equatable, Sendable {
+    var lower: Date?
+    var upper: Date?
+  }
+
+  private struct TimelineEvent {
+    var id: String
+    var date: Date
+    var createdAt: Double
+  }
+
+  private static func timelineEvents(
+    data: WayJournalData, excludingIDs: Set<String>
+  ) -> [TimelineEvent] {
+    var events: [TimelineEvent] = []
+    for trip in data.trips where !excludingIDs.contains(trip.id) {
+      if let date = ISODate.parse(trip.date) {
+        events.append(
+          TimelineEvent(
+            id: trip.id, date: date,
+            createdAt: ISODate.timeInterval(trip.createdAt)))
+      }
+    }
+    for record in data.fuelRecords
+    where !excludingIDs.contains(record.id) {
+      if let date = ISODate.parse(record.date) {
+        events.append(
+          TimelineEvent(
+            id: record.id, date: date,
+            createdAt: ISODate.timeInterval(record.createdAt)))
+      }
+    }
+    return events.sorted {
+      if $0.date != $1.date { return $0.date < $1.date }
+      return $0.createdAt < $1.createdAt
+    }
+  }
+
+  private static func bounds(
+    data: WayJournalData, excludingIDs: Set<String>,
+    targetDate: Date, targetCreatedAt: Double
+  ) -> DateEditBounds {
+    let events = timelineEvents(data: data, excludingIDs: excludingIDs)
+    var lower: Date?
+    var upper: Date?
+    for event in events {
+      let isBefore =
+        event.date < targetDate
+        || (event.date == targetDate
+          && event.createdAt < targetCreatedAt)
+      if isBefore {
+        lower = event.date
+      } else if upper == nil {
+        upper = event.date
+      }
+    }
+    return DateEditBounds(lower: lower, upper: upper)
+  }
+
+  static func tripDateEditBounds(
+    data: WayJournalData, tripID: String
+  ) -> DateEditBounds? {
+    guard let trip = data.trips.first(where: { $0.id == tripID }),
+      let date = ISODate.parse(trip.date)
+    else { return nil }
+    let linkedIDs = Set(
+      data.fuelRecords.filter { $0.relatedTripID == tripID }
+        .map(\.id))
+    if Statistics.isInitialSnapshotTrip(
+      settings: data.settings, trip: trip)
+    {
+      let events = timelineEvents(
+        data: data, excludingIDs: linkedIDs.union([tripID]))
+      return DateEditBounds(lower: nil, upper: events.first?.date)
+    }
+    return bounds(
+      data: data, excludingIDs: linkedIDs.union([tripID]),
+      targetDate: date,
+      targetCreatedAt: ISODate.timeInterval(trip.createdAt))
+  }
+
+  static func fuelDateEditBounds(
+    data: WayJournalData, recordID: String
+  ) -> DateEditBounds? {
+    guard
+      let record = data.fuelRecords.first(where: { $0.id == recordID })
+    else { return nil }
+    if let relatedTripID = record.relatedTripID {
+      return tripDateEditBounds(data: data, tripID: relatedTripID)
+    }
+    guard let date = ISODate.parse(record.date) else { return nil }
+    return bounds(
+      data: data, excludingIDs: [recordID], targetDate: date,
+      targetCreatedAt: ISODate.timeInterval(record.createdAt))
+  }
+
+  private static func validate(
+    _ newDate: Date, within bounds: DateEditBounds
+  ) throws {
+    if let lower = bounds.lower, newDate < lower {
+      throw JournalError.message(
+        "时间不能早于上一条记录（\(Format.dateTime(isoString: ISODate.string(from: lower)))）。")
+    }
+    if let upper = bounds.upper, newDate > upper {
+      throw JournalError.message(
+        "时间不能晚于下一条记录（\(Format.dateTime(isoString: ISODate.string(from: upper)))）。")
+    }
+  }
+
+  /// Move a trip (and its linked fuel record, which shares its time)
+  /// to a new date. For the initial baseline this also moves the
+  /// snapshot's own timestamp so both stay in agreement.
+  static func updateTripDate(
+    data: WayJournalData, tripID: String, newDate: Date,
+    now: Date = Date()
+  ) throws -> WayJournalData {
+    guard let index = data.trips.firstIndex(where: { $0.id == tripID }),
+      let bounds = tripDateEditBounds(data: data, tripID: tripID)
+    else {
+      throw JournalError.message("找不到这条记录。")
+    }
+    try validate(newDate, within: bounds)
+    var next = data
+    let dateString = ISODate.string(from: newDate)
+    next.trips[index].date = dateString
+    for fuelIndex in next.fuelRecords.indices
+    where next.fuelRecords[fuelIndex].relatedTripID == tripID {
+      next.fuelRecords[fuelIndex].date = dateString
+    }
+    if Statistics.isInitialSnapshotTrip(
+      settings: data.settings, trip: data.trips[index])
+    {
+      next.settings.initialSnapshot?.createdAt = dateString
+    }
+    next.settings.updatedAt = ISODate.string(from: now)
+    return next
+  }
+
+  static func updateFuelRecordDate(
+    data: WayJournalData, recordID: String, newDate: Date,
+    now: Date = Date()
+  ) throws -> WayJournalData {
+    guard
+      let index = data.fuelRecords.firstIndex(where: {
+        $0.id == recordID
+      })
+    else {
+      throw JournalError.message("找不到这条记录。")
+    }
+    if let relatedTripID = data.fuelRecords[index].relatedTripID {
+      return try updateTripDate(
+        data: data, tripID: relatedTripID, newDate: newDate, now: now)
+    }
+    guard
+      let bounds = fuelDateEditBounds(data: data, recordID: recordID)
+    else {
+      throw JournalError.message("找不到这条记录。")
+    }
+    try validate(newDate, within: bounds)
+    var next = data
+    next.fuelRecords[index].date = ISODate.string(from: newDate)
+    next.settings.updatedAt = ISODate.string(from: now)
+    return next
+  }
 }

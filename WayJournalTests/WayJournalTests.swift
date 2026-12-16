@@ -230,3 +230,60 @@ private let initialTrip = TripRecord(
         .timeIntervalSince1970 ?? 0)
         - date.timeIntervalSince1970) < 0.001)
 }
+
+@Test func lifetimeStatsIncludeInitialBaseline() throws {
+  let data = try makeInitialData()
+  let stats = Statistics.lifetimeStats(data)
+  #expect(stats.distance == 10_000)
+  #expect(stats.cost == 6_000)
+  // 6000 / 8 = 750 historical litres.
+  #expect(abs(stats.averageConsumption - 7.5) < 0.001)
+  #expect(abs(stats.costPerKm - 0.6) < 0.001)
+}
+
+@Test func dateEditingBounds() throws {
+  var data = try makeInitialData()
+  // A driving trip after the baseline.
+  let trip = TripRecord(
+    id: "trip-1", date: "2026-02-01T08:00:00.000Z", odometer: 10_100,
+    fuelRemaining: 20, distance: 100, fuelUsed: 7,
+    pricePerLiterUsed: 8, cost: 56, tankFuelCostAfterTrip: 160,
+    fuelConsumption: 7, note: "",
+    createdAt: "2026-02-01T08:00:00.000Z")
+  data.trips.append(trip)
+  let initial = try #require(Statistics.initialTrip(data))
+
+  // Baseline may move arbitrarily far back, but not past the trip.
+  let bounds = try #require(
+    StoreOperations.tripDateEditBounds(data: data, tripID: initial.id))
+  #expect(bounds.lower == nil)
+  #expect(bounds.upper == ISODate.parse(trip.date))
+  let moved = try StoreOperations.updateTripDate(
+    data: data, tripID: initial.id,
+    newDate: ISODate.parse("2020-01-01T00:00:00.000Z")!)
+  #expect(
+    moved.settings.initialSnapshot?.createdAt
+      == "2020-01-01T00:00:00.000Z")
+  #expect(throws: JournalError.self) {
+    try StoreOperations.updateTripDate(
+      data: data, tripID: initial.id,
+      newDate: ISODate.parse("2026-03-01T00:00:00.000Z")!)
+  }
+
+  // A driving trip cannot cross its neighbours.
+  #expect(throws: JournalError.self) {
+    try StoreOperations.updateTripDate(
+      data: data, tripID: trip.id,
+      newDate: ISODate.parse("2025-01-01T00:00:00.000Z")!)
+  }
+}
+
+private func makeInitialData() throws -> WayJournalData {
+  var vehicleSettings = settings()
+  vehicleSettings.initialSnapshot = InitialVehicleSnapshot(
+    odometer: 10_000, fuelRemaining: 35, fuelPercent: 70,
+    historicalFuelTotalCost: 6_000, historicalFuelPrice: 8,
+    createdAt: "2026-01-01T00:00:00.000Z")
+  return WayJournalData(
+    settings: vehicleSettings, trips: [initialTrip], fuelRecords: [])
+}

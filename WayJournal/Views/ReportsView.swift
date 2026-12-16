@@ -95,18 +95,27 @@ struct ReportsView: View {
   @ViewBuilder
   private var efficiencyContent: some View {
     let trips = orderedTrips
-    if trips.isEmpty {
+    let snapshot = data.settings.initialSnapshot
+    if trips.isEmpty && !(range == .all && snapshot != nil) {
       EmptyStateView(
         systemImage: "chart.bar",
         title: "暂无可统计行程",
         message: "完成初始数据后，再记录至少一条真实行程即可生成报表。")
     } else {
-      let stats = Statistics.tripStats(trips)
-      let historicalCost =
+      // All-time totals include the initial baseline (odometer and
+      // historical fuel cost); period ranges never do.
+      let stats =
         range == .all
-        ? (data.settings.initialSnapshot?
-          .historicalFuelTotalCost ?? 0)
-        : 0
+        ? Statistics.lifetimeStats(data)
+        : Statistics.tripStats(trips)
+      // Without a historical price the historical litres are unknown,
+      // so average consumption stays on recorded trips only.
+      let recordedStats = Statistics.tripStats(trips)
+      let displayConsumption =
+        range == .all && (snapshot?.historicalFuelTotalCost ?? 0) > 0
+          && (snapshot?.historicalFuelPrice ?? 0) <= 0
+        ? recordedStats.averageConsumption
+        : stats.averageConsumption
       let latestDriving = trips.last { $0.distance > 0 }
       let referenceStats = Statistics.tripStats(
         Array(
@@ -130,11 +139,11 @@ struct ReportsView: View {
           value: Format.kilometers(stats.distance), tint: .blue)
         MetricView(
           title: "平均油耗",
-          value: Format.fuelConsumption(stats.averageConsumption),
+          value: Format.fuelConsumption(displayConsumption),
           tint: .green)
         MetricView(
           title: "估算油费",
-          value: Format.money(stats.cost + historicalCost),
+          value: Format.money(stats.cost),
           tint: .purple)
         MetricView(
           title: "每公里成本",
@@ -147,7 +156,7 @@ struct ReportsView: View {
           title: "油耗摘要", systemImage: "arrow.down.right")
         StatRow(
           title: "平均油耗",
-          value: Format.fuelConsumption(stats.averageConsumption))
+          value: Format.fuelConsumption(displayConsumption))
         StatRow(
           title: "最近一次",
           value: latestDriving.map {
@@ -168,29 +177,50 @@ struct ReportsView: View {
       .cardSurface()
       .staggeredEntrance(index: 2, appeared: appeared)
 
-      bestWorstCard(trips: trips)
-        .staggeredEntrance(index: 3, appeared: appeared)
-
-      ChartCard(
-        title: "油耗趋势", subtitle: "单次油耗与近 5 次滚动均值"
-      ) {
-        ConsumptionChart(trips: trips)
+      if range != .all, let snapshot,
+        let initial = Statistics.initialTrip(data),
+        Statistics.isInReportRange(isoString: initial.date, range: range)
+      {
+        HStack(spacing: 10) {
+          Image(systemName: "flag.checkered")
+            .foregroundStyle(.secondary)
+          Text(
+            "初始基线（\(Format.shortDate(isoString: initial.date))，里程 \(Format.kilometers(snapshot.odometer))，历史油费 \(Format.money(snapshot.historicalFuelTotalCost))）只计入「全部」，不计入本期。"
+          )
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .cardSurface()
       }
-      .staggeredEntrance(index: 4, appeared: appeared)
 
-      ChartCard(
-        title: "成本趋势", subtitle: "单次估算油费（柱）与每公里成本（线）"
-      ) {
-        CostChart(trips: trips)
+      if !trips.isEmpty {
+        bestWorstCard(trips: trips)
+          .staggeredEntrance(index: 3, appeared: appeared)
       }
-      .staggeredEntrance(index: 5, appeared: appeared)
 
-      ChartCard(
-        title: "近期分布", subtitle: "最近 10 条行驶记录的里程（柱）与油耗（线）"
-      ) {
-        RecentDistributionChart(trips: trips)
+      if !trips.isEmpty {
+        ChartCard(
+          title: "油耗趋势", subtitle: "单次油耗与近 5 次滚动均值"
+        ) {
+          ConsumptionChart(trips: trips)
+        }
+        .staggeredEntrance(index: 4, appeared: appeared)
+
+        ChartCard(
+          title: "成本趋势", subtitle: "单次估算油费（柱）与每公里成本（线）"
+        ) {
+          CostChart(trips: trips)
+        }
+        .staggeredEntrance(index: 5, appeared: appeared)
+
+        ChartCard(
+          title: "近期分布", subtitle: "最近 10 条行驶记录的里程（柱）与油耗（线）"
+        ) {
+          RecentDistributionChart(trips: trips)
+        }
+        .staggeredEntrance(index: 6, appeared: appeared)
       }
-      .staggeredEntrance(index: 6, appeared: appeared)
     }
   }
 
@@ -243,6 +273,10 @@ struct ReportsView: View {
     let records = orderedFuelRecords
     let totalAdded = records.reduce(0) { $0 + $1.fuelAdded }
     let totalSpend = records.reduce(0) { $0 + $1.totalCost }
+    let historicalSpend =
+      range == .all
+      ? (data.settings.initialSnapshot?.historicalFuelTotalCost ?? 0)
+      : 0
     LazyVGrid(
       columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
       spacing: 12
@@ -260,7 +294,8 @@ struct ReportsView: View {
           : Format.money(totalSpend / Double(records.count)),
         tint: .purple)
       MetricView(
-        title: "实际加油金额", value: Format.money(totalSpend),
+        title: historicalSpend > 0 ? "实际加油金额（含初始）" : "实际加油金额",
+        value: Format.money(totalSpend + historicalSpend),
         tint: .orange)
       MetricView(
         title: "加油次数", value: "\(records.count) 次", tint: .blue)

@@ -98,8 +98,19 @@ enum Statistics {
       && abs(trip.fuelRemaining - snapshot.fuelRemaining) < 0.001
   }
 
-  /// Trips shown in history/reports: the synthetic initial-state record
-  /// is hidden, as on the web.
+  /// The synthetic initial-baseline record, if one exists. It is a
+  /// real point on the timeline (shown in history, time-editable),
+  /// but it is not a driving trip: charts, heatmaps, and period
+  /// reports exclude it, while the all-time totals include its
+  /// odometer and historical fuel cost.
+  static func initialTrip(_ data: WayJournalData) -> TripRecord? {
+    data.trips.first {
+      isInitialSnapshotTrip(settings: data.settings, trip: $0)
+    }
+  }
+
+  /// Trips shown in reports: the synthetic initial-state record is
+  /// excluded from driving statistics.
   static func visibleTrips(_ data: WayJournalData) -> [TripRecord] {
     sortedTripsDescending(data.trips).filter {
       !isInitialSnapshotTrip(settings: data.settings, trip: $0)
@@ -113,6 +124,24 @@ enum Statistics {
       cost: records.reduce(0) { $0 + $1.cost },
       count: records.count
     )
+  }
+
+  /// All-time totals including the initial baseline: distance adds
+  /// the baseline odometer, cost adds the historical fuel spend, and
+  /// fuel adds the historical litres implied by the historical price
+  /// (when one was recorded). `count` stays the driving-trip count.
+  static func lifetimeStats(_ data: WayJournalData) -> TripStats {
+    var stats = tripStats(visibleTrips(data))
+    if let snapshot = data.settings.initialSnapshot {
+      stats.distance += snapshot.odometer
+      stats.cost += snapshot.historicalFuelTotalCost
+      if snapshot.historicalFuelPrice > 0 {
+        stats.fuelUsed +=
+          snapshot.historicalFuelTotalCost
+          / snapshot.historicalFuelPrice
+      }
+    }
+    return stats
   }
 
   static func tripsInMonth(
