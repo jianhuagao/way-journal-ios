@@ -94,22 +94,24 @@ final class SyncStore {
 
   // MARK: Configuration
 
-  /// Remember the picked folder (security-scoped bookmark) and sync
-  /// immediately. Returns false when the bookmark cannot be made.
+  /// Remember the sync file itself (security-scoped bookmark) and
+  /// sync immediately. Picking a whole iCloud Drive folder does not
+  /// complete on sideloaded builds without iCloud entitlements, so
+  /// sync binds to one file the user creates or picks instead.
   @discardableResult
-  func enable(folderURL: URL) -> Bool {
-    let accessing = folderURL.startAccessingSecurityScopedResource()
+  func enable(fileURL: URL) -> Bool {
+    let accessing = fileURL.startAccessingSecurityScopedResource()
     defer {
       if accessing {
-        folderURL.stopAccessingSecurityScopedResource()
+        fileURL.stopAccessingSecurityScopedResource()
       }
     }
-    guard let bookmark = try? folderURL.bookmarkData() else {
-      status = .failed("无法保存所选文件夹的访问权限，请重新选择。")
+    guard let bookmark = try? fileURL.bookmarkData() else {
+      status = .failed("无法保存同步文件的访问权限，请重新选择。")
       return false
     }
     bookmarkData = bookmark
-    folderName = folderURL.lastPathComponent
+    folderName = fileURL.lastPathComponent
     // Force a fresh comparison against whatever is in the folder;
     // the merge rules make this safe for existing data on both
     // sides.
@@ -117,6 +119,24 @@ final class SyncStore {
     persistDefaults()
     syncNow()
     return true
+  }
+
+  /// A temporary copy of the current sync envelope, handed to the
+  /// system save picker so the user can place it in iCloud Drive.
+  func makeExportFile(store: WayJournalStore) -> URL? {
+    guard
+      let data = try? SyncMerge.encode(
+        store: store, modifiedAt: Date(),
+        deviceName: UIDevice.current.name)
+    else { return nil }
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent(Self.fileName)
+    do {
+      try data.write(to: url, options: .atomic)
+      return url
+    } catch {
+      return nil
+    }
   }
 
   func disable() {
@@ -158,23 +178,22 @@ final class SyncStore {
       }
     }
 
-    guard let folderURL = resolveFolderURL() else {
-      status = .failed("同步文件夹无法访问，请重新选择文件夹。")
+    guard let fileURL = resolveFolderURL() else {
+      status = .failed("同步文件无法访问，请重新选择同步文件。")
       return
     }
-    let accessing = folderURL.startAccessingSecurityScopedResource()
+    let accessing = fileURL.startAccessingSecurityScopedResource()
     defer {
       if accessing {
-        folderURL.stopAccessingSecurityScopedResource()
+        fileURL.stopAccessingSecurityScopedResource()
       }
     }
-    let fileURL = folderURL.appendingPathComponent(Self.fileName)
     let fileManager = FileManager.default
 
     // iCloud placeholder present but content not downloaded yet:
     // ask for the download and never write over it.
-    let placeholderURL = folderURL.appendingPathComponent(
-      ".\(Self.fileName).icloud")
+    let placeholderURL = fileURL.deletingLastPathComponent()
+      .appendingPathComponent(".\(fileURL.lastPathComponent).icloud")
     if !fileManager.fileExists(atPath: fileURL.path),
       fileManager.fileExists(atPath: placeholderURL.path)
     {

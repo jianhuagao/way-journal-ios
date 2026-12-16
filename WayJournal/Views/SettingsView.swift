@@ -22,6 +22,7 @@ struct SettingsView: View {
   @State private var shareURL: URL?
   @State private var backgroundPickerItem: PhotosPickerItem?
   @State private var isSyncFolderPresented = false
+  @State private var syncPickerMode: SyncFilePicker.Mode = .create
 
   private var data: WayJournalData { journal.data }
 
@@ -392,14 +393,14 @@ struct SettingsView: View {
     VStack(alignment: .leading, spacing: 14) {
       SectionTitle(title: "iCloud 同步", systemImage: "icloud")
       Text(
-        "选择一个 iCloud Drive 里的文件夹，App 会在里面维护 way-journal-sync.json，iCloud 会把文件同步到你的其他设备。本地每次保存后自动写出，打开 App 时自动检查更新；两边都改过时按车辆合并、取较新的一份。删除车辆不会同步到其他设备。"
+        "同步通过 iCloud Drive 里的一个文件完成：第一台设备点「创建同步文件」存到 iCloud Drive，其他设备点「选择已有同步文件」选同一个文件。之后本地每次保存自动写出，打开 App 自动检查更新；两边都改过时按车辆合并、取较新的一份。删除车辆不会同步到其他设备。"
       )
       .font(.subheadline)
       .foregroundStyle(.secondary)
 
       StatRow(title: "同步状态", value: sync.statusText)
       if let folderName = sync.folderName {
-        StatRow(title: "同步文件夹", value: folderName)
+        StatRow(title: "同步文件", value: folderName)
       }
 
       LazyVGrid(
@@ -407,9 +408,15 @@ struct SettingsView: View {
         spacing: 12
       ) {
         actionButton(
-          title: sync.isEnabled ? "更换同步文件夹" : "选择同步文件夹",
-          systemImage: "folder"
+          title: "创建同步文件", systemImage: "icloud.and.arrow.up"
         ) {
+          syncPickerMode = .create
+          isSyncFolderPresented = true
+        }
+        actionButton(
+          title: "选择已有同步文件", systemImage: "icloud.and.arrow.down"
+        ) {
+          syncPickerMode = .pick
           isSyncFolderPresented = true
         }
         if sync.isEnabled {
@@ -428,13 +435,17 @@ struct SettingsView: View {
     .padding(20)
     .cardSurface()
     .sheet(isPresented: $isSyncFolderPresented) {
-      FolderPicker { url in
+      SyncFilePicker(
+        mode: syncPickerMode,
+        exportURL: syncPickerMode == .create
+          ? sync.makeExportFile(store: journal.store) : nil
+      ) { url in
         isSyncFolderPresented = false
         guard let url else { return }
-        if sync.enable(folderURL: url) {
+        if sync.enable(fileURL: url) {
           journal.showNotice("同步已开启。")
         } else {
-          journal.showNotice("无法使用所选文件夹，请重新选择。")
+          journal.showNotice("无法使用所选文件，请重新选择。")
         }
       }
       .ignoresSafeArea()
@@ -872,11 +883,19 @@ private struct SourceDataSheet: View {
   }
 }
 
-/// UIKit folder picker. SwiftUI's `fileImporter` with `.folder`
-/// alongside another importer in the same hierarchy can leave the
-/// system picker's confirm button unresponsive, so folder picking
-/// goes through `UIDocumentPickerViewController` directly.
-private struct FolderPicker: UIViewControllerRepresentable {
+/// UIKit document picker for the sync file. Folder picking does
+/// not complete on this sideloaded build (the picker's confirm
+/// button stays unresponsive for whole iCloud Drive folders), so
+/// sync binds to a single file: created via the save picker on the
+/// first device, picked via the open picker on the others.
+private struct SyncFilePicker: UIViewControllerRepresentable {
+  enum Mode {
+    case create
+    case pick
+  }
+
+  var mode: Mode
+  var exportURL: URL?
   var onPick: (URL?) -> Void
 
   func makeCoordinator() -> Coordinator {
@@ -886,11 +905,17 @@ private struct FolderPicker: UIViewControllerRepresentable {
   func makeUIViewController(context: Context)
     -> UIDocumentPickerViewController
   {
-    let picker = UIDocumentPickerViewController(
-      forOpeningContentTypes: [.folder], asCopy: false)
+    let picker: UIDocumentPickerViewController
+    switch mode {
+    case .create:
+      picker = UIDocumentPickerViewController(
+        forExporting: exportURL.map { [$0] } ?? [], asCopy: false)
+    case .pick:
+      picker = UIDocumentPickerViewController(
+        forOpeningContentTypes: [.json], asCopy: false)
+    }
     picker.delegate = context.coordinator
     picker.allowsMultipleSelection = false
-    picker.shouldShowFileExtensions = false
     return picker
   }
 
