@@ -491,3 +491,54 @@ private func makeChainData() throws -> WayJournalData {
   let plain = try JournalJSON.encodeStore(merged)
   #expect(SyncMerge.decode(plain)?.store == merged)
 }
+
+private func drive(_ km: Double, _ liters: Double, _ price: Double) -> TripRecord {
+  var trip = initialTrip
+  trip.id = UUID().uuidString
+  trip.distance = km
+  trip.fuelUsed = liters
+  trip.cost = liters * price
+  trip.pricePerLiterUsed = price
+  trip.fuelConsumption = liters * 100 / km
+  return trip
+}
+
+@Test func costChangeSeparatesPriceAndConsumption() throws {
+  let first = (0..<3).map { _ in drive(100, 8, 7) }
+  let last = (0..<3).map { _ in drive(100, 9, 8) }
+  let change = try #require(RunningCostChange(ascending: first + last))
+  #expect(abs(change.consumptionEffect - 7.5) < 0.0001)
+  #expect(abs(change.priceEffect - 8.5) < 0.0001)
+  #expect(RunningCostChange(ascending: first + last.dropLast()) == nil)
+  #expect(RunningCostChange(ascending: first + Array(repeating: drive(2, 1, 7), count: 3)) == nil)
+}
+
+@Test func rangeUsesCombinedMileageAndStandaloneRefill() {
+  var short = drive(1, 0.5, 8)
+  short.date = "2026-01-02T00:00:00Z"
+  short.odometer += 1
+  var data = WayJournalData(settings: settings(), trips: [drive(99, 9.5, 8), short], fuelRecords: [])
+  let before = DashboardFigures.compute(data: data)
+  #expect(before.estimatedRange == 350)
+  let time = "2026-01-03T00:00:00Z"
+  data.fuelRecords = [FuelRecord(
+    id: "f", date: time, odometer: 10002, fuelAdded: 10, pricePerLiter: 7,
+    totalCost: 70, fuelRemainingAfter: 44, station: "", note: "",
+    relatedTripID: nil, createdAt: time)]
+  let after = DashboardFigures.compute(data: data)
+  #expect(abs(after.estimatedRange - 440) < 0.001)
+  #expect(after.estimatedRefillCost == 42)
+  #expect(after.currentOdometer == 10002)
+  data.fuelRecords[0].relatedTripID = short.id
+  #expect(DashboardFigures.compute(data: data).estimatedRange == 350)
+}
+
+@Test func previousMonthStopsAtMatchingDay() {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+  var later = initialTrip
+  later.date = "2026-01-06T00:00:00Z"
+  let matched = Statistics.monthToDateComparison(
+    [initialTrip, later], now: date("2026-02-05T10:00:00Z"), calendar: calendar)
+  #expect(matched == [initialTrip])
+}

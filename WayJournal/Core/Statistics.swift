@@ -154,6 +154,17 @@ enum Statistics {
     return stats
   }
 
+  static func monthToDateComparison(
+    _ records: [TripRecord], now: Date, calendar: Calendar = .current
+  ) -> [TripRecord] {
+    let day = calendar.component(.day, from: now)
+    return tripsInMonth(records, monthOffset: -1, now: now, calendar: calendar)
+      .filter { trip in
+        guard let date = ISODate.parse(trip.date) else { return false }
+        return calendar.component(.day, from: date) <= day
+      }
+  }
+
   static func tripsInMonth(
     _ records: [TripRecord], monthOffset: Int, now: Date = Date(),
     calendar: Calendar = .current
@@ -169,7 +180,7 @@ enum Statistics {
     }
     return records.filter { trip in
       guard let date = ISODate.parse(trip.date) else { return false }
-      return date >= start && date < end
+      return date >= start && date < end && date <= now
     }
   }
 
@@ -179,6 +190,7 @@ enum Statistics {
   ) -> Bool {
     if range == .all { return true }
     guard let date = ISODate.parse(isoString) else { return false }
+    guard date <= now else { return false }
     switch range {
     case .all:
       return true
@@ -398,7 +410,6 @@ struct DashboardFigures: Sendable {
   var tankAveragePrice: Double
   var estimatedRefillCost: Double
   var lowRangeAlert: Bool
-  var operatingScore: Int
   var monthStats: TripStats
   var previousMonthStats: TripStats
   var latestDrivingTrip: TripRecord?
@@ -410,24 +421,30 @@ struct DashboardFigures: Sendable {
   ) -> DashboardFigures {
     let settings = data.settings
     let latestTrip = FuelCalculation.latestTrip(data.trips)
-    let currentFuel = latestTrip?.fuelRemaining ?? 0
+    let lastTripTime = latestTrip.flatMap { ISODate.parse($0.date) } ?? .distantPast
+    let additions = Statistics.sortedFuelAscending(data.fuelRecords.filter {
+      $0.relatedTripID == nil && (ISODate.parse($0.date) ?? .distantPast) > lastTripTime
+    })
+    let currentFuel = additions.last?.fuelRemainingAfter ?? latestTrip?.fuelRemaining ?? 0
+    var tankPrice = FuelCalculation.currentTankAveragePrice(trips: data.trips)
+    for fill in additions {
+      let carry = max(0, fill.fuelRemainingAfter - fill.fuelAdded)
+      if tankPrice > 0 && fill.fuelAdded > 0 {
+        tankPrice = (carry * tankPrice + fill.totalCost) / (carry + fill.fuelAdded)
+      } else {
+        tankPrice = fill.pricePerLiter
+      }
+    }
     let progress =
       settings.tankCapacity > 0
       ? min(max(currentFuel / settings.tankCapacity, 0), 1) : 0
 
     let drivingTrips = Statistics.sortedTripsDescending(
       data.trips.filter { $0.distance > 0 })
-    let monthTrips = data.trips.filter {
-      Statistics.isInReportRange(
-        isoString: $0.date, range: .month, now: now)
-    }
-    let monthStatsAll = Statistics.tripStats(monthTrips)
-    let monthConsumption = monthStatsAll.averageConsumption
-
     let currentMonthStats = Statistics.tripStats(
       Statistics.tripsInMonth(drivingTrips, monthOffset: 0, now: now))
     let previousMonthStats = Statistics.tripStats(
-      Statistics.tripsInMonth(drivingTrips, monthOffset: -1, now: now))
+      Statistics.monthToDateComparison(drivingTrips, now: now))
 
     let latestDriving = drivingTrips.first
     let referenceStats = Statistics.tripStats(
@@ -444,49 +461,28 @@ struct DashboardFigures: Sendable {
         / referenceStats.averageConsumption
     }()
     let hasAlert =
-      latestDriving != nil
+      referenceStats.count >= 3 && referenceStats.distance >= 50
       && referenceStats.averageConsumption > 0
       && (latestDriving?.fuelConsumption ?? 0)
         > referenceStats.averageConsumption * 1.25
 
-    let latestConsumption = latestTrip?.fuelConsumption ?? 0
-    let rangeConsumption =
-      latestConsumption > 0 ? latestConsumption : monthConsumption
-    let basis =
-      latestConsumption > 0
-      ? "最近一次行程油耗"
-      : monthConsumption > 0 ? "本月平均油耗" : "等待有效油耗"
+    let sample = Statistics.tripStats(Array(drivingTrips.prefix(10)))
+    let rangeConsumption = sample.averageConsumption
+    let basis = rangeConsumption > 0
+      ? "近 \(sample.count) 次综合油耗" : "等待有效油耗"
     let estimatedRange =
       rangeConsumption > 0
       ? (currentFuel / rangeConsumption) * 100 : 0
     let confidence =
-      latestTrip != nil && drivingTrips.count >= 3
-      ? "基于最近行程"
+      sample.count >= 3 && sample.distance >= 100 && rangeConsumption > 0
+      ? Format.kilometers(sample.distance) + " 样本"
       : latestTrip != nil ? "样本较少" : "等待首条行程"
 
-    let tankPrice = FuelCalculation.currentTankAveragePrice(
-      trips: data.trips)
     let refillNeeded = max(settings.tankCapacity - currentFuel, 0)
-
-    let efficiencyScore: Double = {
-      guard latestDriving != nil else { return 0 }
-      if referenceStats.averageConsumption > 0 {
-        return max(0, min(100, 100 - deltaRatio * 100))
-      }
-      return 72
-    }()
-    let rangeScore =
-      estimatedRange > 0 ? min(100, estimatedRange / 3) : 0
-    let operatingScore =
-      latestDriving != nil
-      ? Int(
-        (progress * 35 + efficiencyScore * 0.4 + rangeScore * 0.25)
-          .rounded())
-      : 0
 
     return DashboardFigures(
       currentFuelRemaining: currentFuel,
-      currentOdometer: latestTrip?.odometer ?? 0,
+      currentOdometer: additions.last?.odometer ?? latestTrip?.odometer ?? 0,
       fuelProgress: progress,
       fuelPercent: Int((progress * 100).rounded()),
       estimatedRange: estimatedRange,
@@ -494,9 +490,8 @@ struct DashboardFigures: Sendable {
       rangeConsumptionBasis: basis,
       rangeConfidence: confidence,
       tankAveragePrice: tankPrice,
-      estimatedRefillCost: refillNeeded * tankPrice,
-      lowRangeAlert: estimatedRange > 0 && estimatedRange < 80,
-      operatingScore: operatingScore,
+      estimatedRefillCost: refillNeeded * (FuelCalculation.latestFuelRecord(data.fuelRecords)?.pricePerLiter ?? tankPrice),
+      lowRangeAlert: latestTrip != nil && (currentFuel == 0 || (rangeConsumption > 0 && estimatedRange < 80)),
       monthStats: currentMonthStats,
       previousMonthStats: previousMonthStats,
       latestDrivingTrip: latestDriving,
@@ -504,4 +499,31 @@ struct DashboardFigures: Sendable {
       latestConsumptionDeltaRatio: deltaRatio
     )
   }
+}
+
+/// Compare adjacent, equally sized blocks ending at the selected range's last trip.
+struct RunningCostChange {
+  let earlier: TripStats
+  let recent: TripStats
+
+  init?(ascending trips: [TripRecord]) {
+    let driving = trips.filter { $0.distance > 0 }
+    let size = min(5, driving.count / 2)
+    guard size >= 3 else { return nil }
+    recent = Statistics.tripStats(Array(driving.suffix(size)))
+    earlier = Statistics.tripStats(Array(driving.dropLast(size).suffix(size)))
+    guard min(earlier.distance, recent.distance) >= 50,
+      min(earlier.fuelUsed, recent.fuelUsed) > 0,
+      min(earlier.cost, recent.cost) > 0 else { return nil }
+  }
+
+  var difference: Double { 100 * (recent.costPerKm - earlier.costPerKm) }
+
+  // Midpoint decomposition shares the interaction term equally between factors.
+  var consumptionEffect: Double {
+    let meanPrice = (earlier.cost / earlier.fuelUsed + recent.cost / recent.fuelUsed) / 2
+    return (recent.averageConsumption - earlier.averageConsumption) * meanPrice
+  }
+
+  var priceEffect: Double { difference - consumptionEffect }
 }

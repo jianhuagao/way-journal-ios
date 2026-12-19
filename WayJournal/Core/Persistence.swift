@@ -80,23 +80,13 @@ struct JournalPersistence: Sendable {
     try fileManager.createDirectory(
       at: directory, withIntermediateDirectories: true)
     let data = try JournalJSON.encodeStore(store)
-    let temporaryURL = directory.appendingPathComponent(
-      "store.json.tmp-\(UUID().uuidString)")
-    try data.write(to: temporaryURL, options: [.atomic])
-
-    // Keep the previous good file as the backup before replacing.
-    if fileManager.fileExists(atPath: storeURL.path),
-      readStore(at: storeURL) != nil
+    // Atomic writes keep the last valid backup intact if copying fails.
+    if let previous = try? Data(contentsOf: storeURL),
+      DataNormalization.parseStore(jsonData: previous) != nil
     {
-      try? fileManager.removeItem(at: backupURL)
-      try? fileManager.copyItem(at: storeURL, to: backupURL)
+      try previous.write(to: backupURL, options: .atomic)
     }
-    if fileManager.fileExists(atPath: storeURL.path) {
-      _ = try fileManager.replaceItemAt(
-        storeURL, withItemAt: temporaryURL)
-    } else {
-      try fileManager.moveItem(at: temporaryURL, to: storeURL)
-    }
+    try data.write(to: storeURL, options: .atomic)
   }
 
   private func readStore(at url: URL) -> WayJournalStore? {

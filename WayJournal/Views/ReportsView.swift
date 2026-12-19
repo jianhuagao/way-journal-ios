@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ReportsView: View {
   @Environment(JournalStore.self) private var journal
-  @State private var range: ReportRange = .month
+  @State private var range: ReportRange = .all
   @State private var focus: Focus = .efficiency
   @State private var appeared = false
 
@@ -26,10 +26,7 @@ struct ReportsView: View {
   }
 
   private var orderedTrips: [TripRecord] {
-    Statistics.filterTrips(
-      Statistics.sortByDateAscending(
-        visibleTrips, date: \.date, createdAt: \.createdAt),
-      range: range)
+    Statistics.filterTrips(Array(visibleTrips.reversed()), range: range)
   }
 
   private var orderedFuelRecords: [FuelRecord] {
@@ -94,7 +91,7 @@ struct ReportsView: View {
 
   @ViewBuilder
   private var efficiencyContent: some View {
-    let trips = orderedTrips
+    let trips = orderedTrips.filter { $0.distance > 0 }
     let snapshot = data.settings.initialSnapshot
     if trips.isEmpty && !(range == .all && snapshot != nil) {
       EmptyStateView(
@@ -108,72 +105,29 @@ struct ReportsView: View {
         range == .all
         ? Statistics.lifetimeStats(data)
         : Statistics.tripStats(trips)
-      // Without a historical price the historical litres are unknown,
-      // so average consumption stays on recorded trips only.
+      // Keep rates consistent with the detailed driving sample.
       let recordedStats = Statistics.tripStats(trips)
-      let displayConsumption =
-        range == .all && (snapshot?.historicalFuelTotalCost ?? 0) > 0
-          && (snapshot?.historicalFuelPrice ?? 0) <= 0
-        ? recordedStats.averageConsumption
-        : stats.averageConsumption
-      let latestDriving = trips.last { $0.distance > 0 }
-      let referenceStats = Statistics.tripStats(
-        Array(
-          trips.reversed().filter {
-            $0.distance > 0 && $0.id != latestDriving?.id
-          }.prefix(5)))
-      let deltaRatio: Double = {
-        guard let latestDriving,
-          referenceStats.averageConsumption > 0
-        else { return 0 }
-        return latestDriving.fuelConsumption
-          / referenceStats.averageConsumption - 1
-      }()
+      let includesBaseline = range == .all && snapshot != nil
+      CostReview(trips: trips)
 
       LazyVGrid(
         columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
         spacing: 12
       ) {
         MetricView(
-          title: "行驶里程",
+          title: includesBaseline ? "总里程（含初始）" : "行驶里程",
           value: Format.kilometers(stats.distance))
         MetricView(
-          title: "平均油耗",
-          value: Format.fuelConsumption(displayConsumption))
+          title: "记录平均油耗",
+          value: trips.isEmpty ? "--" : Format.fuelConsumption(recordedStats.averageConsumption))
         MetricView(
-          title: "估算油费",
+          title: includesBaseline ? "油费（含历史）" : "估算油费",
           value: Format.money(stats.cost))
         MetricView(
-          title: "每公里成本",
-          value: Format.costPerKm(stats.costPerKm))
+          title: "记录每公里成本",
+          value: Format.costPerKm(recordedStats.costPerKm))
       }
       .staggeredEntrance(index: 1, appeared: appeared)
-
-      VStack(alignment: .leading, spacing: 12) {
-        SectionTitle(
-          title: "油耗摘要", systemImage: "arrow.down.right")
-        StatRow(
-          title: "平均油耗",
-          value: Format.fuelConsumption(displayConsumption))
-        StatRow(
-          title: "最近一次",
-          value: latestDriving.map {
-            Format.fuelConsumption($0.fuelConsumption)
-          } ?? "--")
-        StatRow(
-          title: "近 5 次平均",
-          value: referenceStats.averageConsumption > 0
-            ? Format.fuelConsumption(
-              referenceStats.averageConsumption)
-            : "--")
-        StatRow(
-          title: "最近变化",
-          value: referenceStats.averageConsumption > 0
-            ? Format.deltaPercentText(deltaRatio) : "--")
-      }
-      .padding(20)
-      .cardSurface()
-      .staggeredEntrance(index: 2, appeared: appeared)
 
       if range != .all, let snapshot,
         let initial = Statistics.initialTrip(data),
@@ -193,11 +147,6 @@ struct ReportsView: View {
       }
 
       if !trips.isEmpty {
-        bestWorstCard(trips: trips)
-          .staggeredEntrance(index: 3, appeared: appeared)
-      }
-
-      if !trips.isEmpty {
         ChartCard(
           title: "油耗趋势", subtitle: "单次油耗与近 5 次滚动均值"
         ) {
@@ -206,62 +155,14 @@ struct ReportsView: View {
         .staggeredEntrance(index: 4, appeared: appeared)
 
         ChartCard(
-          title: "成本趋势", subtitle: "单次估算油费（柱）与每公里成本（线）"
+          title: "成本趋势", subtitle: "每百公里油费（元） · 拖动查看单次花费"
         ) {
           CostChart(trips: trips)
         }
         .staggeredEntrance(index: 5, appeared: appeared)
 
-        ChartCard(
-          title: "近期分布", subtitle: "最近 10 条行驶记录的里程（柱）与油耗（线）"
-        ) {
-          RecentDistributionChart(trips: trips)
-        }
-        .staggeredEntrance(index: 6, appeared: appeared)
       }
     }
-  }
-
-  private func bestWorstCard(trips: [TripRecord]) -> some View {
-    let best = Statistics.bestTrip(trips, byCostPerKm: false)
-    let worst = Statistics.worstTrip(trips, byCostPerKm: false)
-    return VStack(alignment: .leading, spacing: 14) {
-      SectionTitle(
-        title: "最好与最高", systemImage: "exclamationmark.triangle")
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
-        spacing: 12
-      ) {
-        extremePanel(label: "最低油耗", trip: best)
-        extremePanel(label: "最高油耗", trip: worst)
-      }
-    }
-    .padding(20)
-    .cardSurface()
-  }
-
-  private func extremePanel(label: String, trip: TripRecord?) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(label)
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
-      StatRow(
-        title: "日期",
-        value: trip.map { Format.shortDate(isoString: $0.date) }
-          ?? "--")
-      StatRow(
-        title: "油耗",
-        value: trip.map {
-          Format.fuelConsumption($0.fuelConsumption)
-        } ?? "--")
-      StatRow(
-        title: "里程",
-        value: trip.map { Format.kilometers($0.distance) } ?? "--")
-    }
-    .padding(14)
-    .background(
-      .thinMaterial,
-      in: RoundedRectangle(cornerRadius: 18, style: .continuous))
   }
 
   // MARK: Fuel
@@ -297,7 +198,21 @@ struct ReportsView: View {
     }
     .staggeredEntrance(index: 1, appeared: appeared)
 
-    ChartCard(title: "加油趋势", subtitle: "柱形为加油升数，折线为油价") {
+    if totalAdded > 0, let last = records.last {
+      let price = totalSpend / totalAdded
+      VStack(alignment: .leading, spacing: 12) {
+        SectionTitle(title: "购油成本", systemImage: "fuelpump")
+        StatRow(title: "按升数加权均价", value: Format.fuelPrice(price))
+        StatRow(title: "末次成交价", value: Format.fuelPrice(last.pricePerLiter))
+        StatRow(title: "按末次单价购一整箱", value: Format.money(last.pricePerLiter * data.settings.tankCapacity))
+        Text("共购入 \(Format.fuel(totalAdded))，不含初始历史金额。购油支出按付款日统计，行驶油费按实际消耗估算。")
+          .font(.footnote).foregroundStyle(.secondary)
+      }
+      .padding(20)
+      .cardSurface()
+    }
+
+    ChartCard(title: "加油趋势", subtitle: "成交单价（元/L） · 拖动查看升数与金额") {
       if records.isEmpty {
         Text("暂无加油记录")
           .font(.subheadline)
@@ -343,14 +258,11 @@ private struct TripPoint: Identifiable {
 
 private func tripPoints(_ trips: [TripRecord]) -> [TripPoint] {
   let driving = trips.filter { $0.distance > 0 }
-  return trips.compactMap { trip in
+  return driving.enumerated().compactMap { index, trip in
     guard let date = ISODate.parse(trip.date) else { return nil }
-    let index = driving.firstIndex { $0.id == trip.id }
     return TripPoint(
       trip: trip, date: date,
-      rolling: index.map {
-        Statistics.rollingAverage(driving, index: $0)
-      } ?? 0)
+      rolling: Statistics.rollingAverage(driving, index: index))
   }
 }
 
@@ -375,7 +287,7 @@ private struct ConsumptionChart: View {
         )
         .foregroundStyle(Color.primary)
         .lineStyle(StrokeStyle(lineWidth: 2.5))
-        .interpolationMethod(.catmullRom)
+        .interpolationMethod(.linear)
         PointMark(
           x: .value("日期", point.date),
           y: .value("单次油耗", point.trip.fuelConsumption)
@@ -389,7 +301,7 @@ private struct ConsumptionChart: View {
         )
         .foregroundStyle(Color.blue)
         .lineStyle(StrokeStyle(lineWidth: 2.5, dash: [6, 5]))
-        .interpolationMethod(.catmullRom)
+        .interpolationMethod(.linear)
       }
       if let selected {
         RuleMark(x: .value("日期", selected.date))
@@ -431,11 +343,6 @@ private struct CostChart: View {
 
   var body: some View {
     let points = tripPoints(trips)
-    let maxCost = max(points.map(\.trip.cost).max() ?? 1, 1)
-    let maxPerKm = max(
-      points.map {
-        $0.trip.distance > 0 ? $0.trip.cost / $0.trip.distance : 0
-      }.max() ?? 1, 0.01)
     let selected = selectedDate.flatMap { date in
       points.min {
         abs($0.date.timeIntervalSince(date))
@@ -446,36 +353,10 @@ private struct CostChart: View {
       ForEach(points) { point in
         BarMark(
           x: .value("日期", point.date),
-          y: .value("油费", point.trip.cost)
+          y: .value("元/100 km", 100 * point.trip.cost / point.trip.distance)
         )
-        .foregroundStyle(
-          LinearGradient(
-            colors: [.orange.opacity(0.85), .orange.opacity(0.25)],
-            startPoint: .top, endPoint: .bottom)
-        )
-        .cornerRadius(5)
-        LineMark(
-          x: .value("日期", point.date),
-          y: .value(
-            "每公里（缩放）",
-            (point.trip.distance > 0
-              ? point.trip.cost / point.trip.distance : 0)
-              / maxPerKm * maxCost),
-          series: .value("系列", "每公里")
-        )
-        .foregroundStyle(Color.green)
-        .lineStyle(StrokeStyle(lineWidth: 2.5))
-        .interpolationMethod(.catmullRom)
-        PointMark(
-          x: .value("日期", point.date),
-          y: .value(
-            "每公里（缩放）",
-            (point.trip.distance > 0
-              ? point.trip.cost / point.trip.distance : 0)
-              / maxPerKm * maxCost)
-        )
-        .foregroundStyle(Color.green)
-        .symbolSize(32)
+        .foregroundStyle(Color.teal.gradient)
+        .cornerRadius(4)
       }
       if let selected {
         RuleMark(x: .value("日期", selected.date))
@@ -507,77 +388,6 @@ private struct CostChart: View {
   }
 }
 
-private struct RecentDistributionChart: View {
-  var trips: [TripRecord]
-  @State private var selectedDate: Date?
-
-  var body: some View {
-    let recent = Array(trips.filter { $0.distance > 0 }.suffix(10))
-    let points = tripPoints(recent)
-    let maxDistance = max(points.map(\.trip.distance).max() ?? 1, 1)
-    let maxConsumption = max(
-      points.map(\.trip.fuelConsumption).max() ?? 1, 0.01)
-    let selected = selectedDate.flatMap { date in
-      points.min {
-        abs($0.date.timeIntervalSince(date))
-          < abs($1.date.timeIntervalSince(date))
-      }
-    }
-    Chart {
-      ForEach(points) { point in
-        BarMark(
-          x: .value("日期", point.date),
-          y: .value("行驶里程", point.trip.distance)
-        )
-        .foregroundStyle(
-          LinearGradient(
-            colors: [.blue.opacity(0.8), .blue.opacity(0.25)],
-            startPoint: .top, endPoint: .bottom)
-        )
-        .cornerRadius(5)
-        LineMark(
-          x: .value("日期", point.date),
-          y: .value(
-            "油耗（缩放）",
-            point.trip.fuelConsumption / maxConsumption
-              * maxDistance),
-          series: .value("系列", "单次油耗")
-        )
-        .foregroundStyle(Color.primary)
-        .lineStyle(StrokeStyle(lineWidth: 2.5))
-        .interpolationMethod(.catmullRom)
-      }
-      if let selected {
-        RuleMark(x: .value("日期", selected.date))
-          .foregroundStyle(.secondary.opacity(0.5))
-          .annotation(
-            position: .top, alignment: .center,
-            overflowResolution: .init(
-              x: .fit(to: .chart), y: .disabled)
-          ) {
-            ChartAnnotation(
-              title: Format.shortDate(
-                isoString: selected.trip.date),
-              lines: [
-                "里程 \(Format.kilometers(selected.trip.distance))",
-                "油耗 \(Format.fuelConsumption(selected.trip.fuelConsumption))",
-                "油费 \(Format.money(selected.trip.cost))",
-              ])
-          }
-      }
-    }
-    .chartXSelection(value: $selectedDate)
-    .chartXAxis {
-      AxisMarks(values: .automatic(desiredCount: 5)) { _ in
-        AxisGridLine()
-        AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
-      }
-    }
-    .frame(height: 220)
-    .accessibilityLabel("近期分布图")
-  }
-}
-
 private struct FuelChart: View {
   var records: [FuelRecord]
   @State private var selectedDate: Date?
@@ -592,8 +402,6 @@ private struct FuelChart: View {
     let points: [Point] = records.compactMap { record in
       ISODate.parse(record.date).map { Point(record: record, date: $0) }
     }
-    let maxAdded = max(points.map(\.record.fuelAdded).max() ?? 1, 1)
-    let maxPrice = max(points.map(\.record.pricePerLiter).max() ?? 1, 0.01)
     let selected = selectedDate.flatMap { date in
       points.min {
         abs($0.date.timeIntervalSince(date))
@@ -602,31 +410,21 @@ private struct FuelChart: View {
     }
     Chart {
       ForEach(points) { point in
-        BarMark(
-          x: .value("日期", point.date),
-          y: .value("加油量", point.record.fuelAdded)
-        )
-        .foregroundStyle(
-          LinearGradient(
-            colors: [.green.opacity(0.8), .green.opacity(0.25)],
-            startPoint: .top, endPoint: .bottom)
-        )
-        .cornerRadius(5)
         LineMark(
           x: .value("日期", point.date),
           y: .value(
-            "油价（缩放）",
-            point.record.pricePerLiter / maxPrice * maxAdded),
+            "油价",
+            point.record.pricePerLiter),
           series: .value("系列", "油价")
         )
         .foregroundStyle(Color.secondary)
         .lineStyle(StrokeStyle(lineWidth: 2.5))
-        .interpolationMethod(.catmullRom)
+        .interpolationMethod(.linear)
         PointMark(
           x: .value("日期", point.date),
           y: .value(
-            "油价（缩放）",
-            point.record.pricePerLiter / maxPrice * maxAdded)
+            "油价",
+            point.record.pricePerLiter)
         )
         .foregroundStyle(Color.secondary)
         .symbolSize(32)
@@ -681,5 +479,63 @@ private struct ChartAnnotation: View {
     .glassEffect(
       .regular,
       in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+  }
+}
+
+private struct CostReview: View {
+  let trips: [TripRecord]
+
+  private func change(_ value: Double) -> String {
+    if abs(value) < 0.005 { return "持平" }
+    return (value > 0 ? "多 " : "少 ") + Format.money(abs(value))
+  }
+
+  var body: some View {
+    let stats = Statistics.tripStats(trips)
+    VStack(alignment: .leading, spacing: 14) {
+      SectionTitle(title: "每跑 100 公里", systemImage: "road.lanes")
+      if stats.cost > 0 {
+        Text(Format.money(stats.costPerKm * 100))
+          .font(.largeTitle.bold()).monospacedDigit()
+          .foregroundStyle(Color.teal)
+        Text("所选范围内 \(stats.count) 次行驶 · \(Format.kilometers(stats.distance)) · 不含初始基线")
+          .font(.caption).foregroundStyle(.secondary)
+        if let result = RunningCostChange(ascending: trips) {
+          Divider()
+          Text("最近 \(result.recent.count) 次比此前 \(result.earlier.count) 次每百公里\(change(result.difference))")
+            .font(.headline)
+          let ceiling = max(result.earlier.costPerKm, result.recent.costPerKm)
+          comparison("此前", result.earlier, ceiling, .secondary)
+          comparison("最近", result.recent, ceiling, .teal)
+          StatRow(title: "油耗变化影响", value: change(result.consumptionEffect))
+          StatRow(title: "用油单价影响", value: change(result.priceEffect))
+          Text("按两组平均单价计算油耗影响，按两组平均油耗计算单价影响。单价来自油箱混合成本，短途读数可能波动。")
+            .font(.footnote).foregroundStyle(.secondary)
+        } else {
+          Text("至少 6 次行驶后，比较最近两组的油耗和用油单价。每组 3–5 次，需满 50 km 且有耗油和费用。")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+        if stats.averageConsumption >= 0.5 {
+          Divider()
+          StatRow(title: "若百公里少用 0.5 L，每千公里可省",
+                  value: Format.money(5 * stats.cost / stats.fuelUsed))
+        }
+      } else {
+        Text("有行驶里程和用油费用后即可估算。").foregroundStyle(.secondary)
+      }
+    }
+    .padding(20)
+    .cardSurface()
+  }
+
+  private func comparison(_ name: String, _ stats: TripStats, _ ceiling: Double, _ tint: Color) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      StatRow(title: name + " · " + Format.kilometers(stats.distance),
+              value: Format.money(stats.costPerKm * 100))
+      ProgressView(value: stats.costPerKm, total: ceiling).tint(tint)
+        .accessibilityHidden(true)
+      Text(Format.fuelConsumption(stats.averageConsumption) + " × " + Format.fuelPrice(stats.cost / stats.fuelUsed))
+        .font(.caption).foregroundStyle(.secondary)
+    }
   }
 }

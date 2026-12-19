@@ -8,9 +8,6 @@ struct DashboardView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var data: WayJournalData { journal.data }
-  private var figures: DashboardFigures {
-    DashboardFigures.compute(data: data)
-  }
   private var latestTrip: TripRecord? {
     FuelCalculation.latestTrip(data.trips)
   }
@@ -19,12 +16,13 @@ struct DashboardView: View {
   }
 
   var body: some View {
+    let figures = DashboardFigures.compute(data: data)
     NavigationStack {
       ScrollView {
         VStack(spacing: Design.cardSpacing) {
-          heroCard
+          heroCard(figures)
             .staggeredEntrance(index: 0, appeared: appeared)
-          latestTripCard
+          latestTripCard(figures)
             .staggeredEntrance(index: 1, appeared: appeared)
           if figures.latestDrivingTrip != nil {
             heatmapCard
@@ -32,11 +30,11 @@ struct DashboardView: View {
           }
           recordCallToAction
             .staggeredEntrance(index: 3, appeared: appeared)
-          monthSummaryCard
+          monthSummaryCard(figures)
             .staggeredEntrance(index: 4, appeared: appeared)
           latestFuelCard
             .staggeredEntrance(index: 5, appeared: appeared)
-          insightCard
+          insightCard(figures)
             .staggeredEntrance(index: 6, appeared: appeared)
           if data.trips.isEmpty && data.fuelRecords.isEmpty {
             EmptyStateView(
@@ -92,7 +90,7 @@ struct DashboardView: View {
     .accessibilityLabel("切换车辆，当前 \(data.settings.carName)")
   }
 
-  private var heroCard: some View {
+  private func heroCard(_ figures: DashboardFigures) -> some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack(alignment: .top, spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
@@ -166,9 +164,9 @@ struct DashboardView: View {
           value: figures.tankAveragePrice > 0
             ? Format.money(figures.estimatedRefillCost) : "--")
         MetricView(
-          title: "运行评分",
-          value: figures.latestDrivingTrip != nil
-            ? "\(figures.operatingScore)/100" : "--")
+          title: "按余油价估算百公里",
+          value: figures.rangeConsumption > 0 && figures.tankAveragePrice > 0
+            ? Format.money(figures.rangeConsumption * figures.tankAveragePrice) : "--")
       }
 
       Text(
@@ -186,7 +184,7 @@ struct DashboardView: View {
     .accessibilityElement(children: .contain)
   }
 
-  private var latestTripCard: some View {
+  private func latestTripCard(_ figures: DashboardFigures) -> some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         SectionTitle(title: "最近一次行驶", systemImage: "clock")
@@ -286,7 +284,7 @@ struct DashboardView: View {
     .accessibilityHint("打开记录页")
   }
 
-  private var monthSummaryCard: some View {
+  private func monthSummaryCard(_ figures: DashboardFigures) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       SectionTitle(title: "本月摘要", systemImage: "calendar")
       StatRow(
@@ -304,17 +302,17 @@ struct DashboardView: View {
         value: Format.costPerKm(figures.monthStats.costPerKm))
       Divider()
       StatRow(
-        title: "里程较上月",
+        title: "里程较上月同期",
         value: Format.distanceDeltaText(
           current: figures.monthStats.distance,
           previous: figures.previousMonthStats.distance))
       StatRow(
-        title: "油耗较上月",
+        title: "油耗较上月同期",
         value: Format.consumptionComparisonText(
           current: figures.monthStats.averageConsumption,
           previous: figures.previousMonthStats.averageConsumption))
       StatRow(
-        title: "油费较上月",
+        title: "油费较上月同期",
         value: Format.percentComparisonText(
           current: figures.monthStats.cost,
           previous: figures.previousMonthStats.cost))
@@ -347,7 +345,7 @@ struct DashboardView: View {
     .cardSurface()
   }
 
-  private var insightCard: some View {
+  private func insightCard(_ figures: DashboardFigures) -> some View {
     let alert = figures.lowRangeAlert || figures.hasConsumptionAlert
     return VStack(alignment: .leading, spacing: 10) {
       HStack {
@@ -362,7 +360,7 @@ struct DashboardView: View {
             : figures.hasConsumptionAlert ? "油耗偏高" : "暂无异常",
           tint: alert ? .orange : .accentColor)
       }
-      Text(insightText)
+      Text(insightText(figures))
         .font(.subheadline)
         .foregroundStyle(.secondary)
     }
@@ -370,13 +368,14 @@ struct DashboardView: View {
     .cardSurface()
   }
 
-  private var insightText: String {
+  private func insightText(_ figures: DashboardFigures) -> String {
+    if figures.lowRangeAlert && figures.currentFuelRemaining == 0 { return "记录显示余油为零，请核对油量并及时加油。" }
     if figures.lowRangeAlert {
       return
         "预计续航 \(Int(figures.estimatedRange.rounded())) km。基于剩余 \(Format.fuel(figures.currentFuelRemaining)) 和\(figures.rangeConsumptionBasis) \(Format.fuelConsumption(figures.rangeConsumption))估算，可以安排加油。"
     }
     if figures.hasConsumptionAlert {
-      return "最近油耗比近 5 次平均高 \(Format.deltaPercentText(figures.latestConsumptionDeltaRatio))。"
+      return "最近油耗比此前最多 5 次综合油耗高 \(Format.deltaPercentText(figures.latestConsumptionDeltaRatio))。"
     }
     return "更完整的趋势、成本和加油分析放在“分析”页。"
   }
