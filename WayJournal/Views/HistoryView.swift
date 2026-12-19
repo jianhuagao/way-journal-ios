@@ -16,6 +16,8 @@ struct HistoryView: View {
     }
   }
 
+  @State private var receipt: TravelReceipt?
+  @State private var showAlbum = false
   @State private var segment: Segment = .trips
   @State private var expandedIDs: Set<String> = []
   @State private var tripPendingDelete: TripRecord?
@@ -135,7 +137,12 @@ struct HistoryView: View {
       }
       .journalBackground()
       .navigationTitle("流水")
+      .sheet(isPresented: $showAlbum) { ReceiptAlbum() }
+      .fullScreenCover(item: $receipt) { ReceiptView(ticket: $0) }
       .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("票夹", systemImage: "ticket") { showAlbum = true }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           if segment == .fuels {
             Button {
@@ -475,7 +482,18 @@ struct HistoryView: View {
         .transition(.opacity.combined(with: .move(edge: .top)))
       }
 
-      expandButton(isExpanded: isExpanded, id: trip.id)
+      HStack {
+        expandButton(isExpanded: isExpanded, id: trip.id)
+        if trip.distance > 0 {
+          Spacer()
+          Button {
+            receipt = TicketBook(data: data, includePeriods: false).trips.first { $0.id == trip.id }
+          } label: {
+            Label("小票", systemImage: "doc.text").fixedSize()
+          }
+          .buttonStyle(.glass)
+        }
+      }
     }
     .padding(16)
     .cardSurface()

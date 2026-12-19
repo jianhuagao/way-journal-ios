@@ -56,7 +56,7 @@ private struct BackgroundTextModifier: ViewModifier {
 }
 
 extension View {
-  /// App background: a quiet blue-grey wash in light mode, the web
+  /// App background: a soft parchment wash in light mode, the web
   /// version's deep navy in dark mode. Content sits on materials and
   /// Liquid Glass above it.
   func journalBackground() -> some View {
@@ -110,8 +110,8 @@ private struct JournalBackground: View {
           Color(red: 0.01, green: 0.02, blue: 0.04),
         ]
         : [
-          Color(red: 0.93, green: 0.96, blue: 0.99),
-          Color(red: 0.98, green: 0.99, blue: 1.0),
+          Color(red: 0.98, green: 0.955, blue: 0.90),
+          Color(red: 0.88, green: 0.93, blue: 0.91),
         ],
       startPoint: .top,
       endPoint: .bottom
@@ -161,7 +161,7 @@ struct SectionTitle: View {
 
   var body: some View {
     Label(title, systemImage: systemImage)
-      .font(.headline)
+      .font(.system(.headline, design: .serif))
       .accessibilityAddTraits(.isHeader)
   }
 }
@@ -421,5 +421,34 @@ struct WarningBanner: View {
       in: RoundedRectangle(cornerRadius: 16, style: .continuous)
     )
     .accessibilityElement(children: .combine)
+  }
+}
+
+extension Color {
+  static let journalInk = Color(red: 0.045, green: 0.17, blue: 0.155)
+}
+
+struct RoadArtwork: View {
+  let scene: RoadScene
+
+  var body: some View {
+    GeometryReader { proxy in
+      // Preserve the print's proportions. On a wide screen, anchor the
+      // horizon in the middle and clear the sky behind the range label.
+      let wide = proxy.size.width > proxy.size.height * 0.65
+      Image(scene.rawValue)
+        .resizable()
+        .scaledToFill()
+        .frame(width: proxy.size.width, height: proxy.size.height)
+        .clipped()
+        .overlay {
+          if wide {
+            let sky = scene == .moon ? Color.black : Color(red: 1, green: 0.96, blue: 0.85)
+            LinearGradient(colors: [sky.opacity(0.92), sky.opacity(0.6), .clear],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+          }
+        }
+        .accessibilityHidden(true)
+    }
   }
 }

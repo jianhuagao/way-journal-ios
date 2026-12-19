@@ -542,3 +542,91 @@ private func drive(_ km: Double, _ liters: Double, _ price: Double) -> TripRecor
     [initialTrip, later], now: date("2026-02-05T10:00:00Z"), calendar: calendar)
   #expect(matched == [initialTrip])
 }
+
+private func datedDrive(_ iso: String, km: Double, liters: Double) -> TripRecord {
+  var record = drive(km, liters, 8)
+  record.date = iso
+  return record
+}
+
+private var gmtCalendar: Calendar {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+  return calendar
+}
+
+@Test func ticketArchiveUsesWeightedTotalsAndLocalCalendar() throws {
+  let a = datedDrive("2025-12-31T23:58:00Z", km: 100, liters: 8)
+  let b = datedDrive("2026-01-01T07:00:00Z", km: 30, liters: 3)
+  let c = datedDrive("2026-02-02T21:00:00Z", km: 70, liters: 5)
+  let data = WayJournalData(settings: settings(), trips: [c, initialTrip, a, b], fuelRecords: [])
+  let book = TicketBook(data: data, calendar: gmtCalendar)
+  #expect(book.trips.map(\.id) == [c.id, b.id, a.id])
+  #expect(book.trips.map(\.serial) == ["0003", "0002", "0001"])
+  #expect(book.trips.map(\.scene) == [.moon, .dawn, .pass])
+  #expect(book.months.map(\.serial) == ["2026.02", "2026.01", "2025.12"])
+  #expect(book.years.count == 2)
+  let year = try #require(book.years.first)
+  #expect(year.stats.averageConsumption == 8)
+  #expect(year.stats.cost == 64)
+  #expect(year.highlights.count == 2)
+  var east = gmtCalendar
+  east.timeZone = TimeZone(secondsFromGMT: 28800)!
+  let local = TicketBook(data: data, calendar: east)
+  #expect(local.years.count == 1)
+  #expect(local.months.last?.stats.count == 2)
+}
+
+@Test func ticketStampsFollowLedgerIncludingEditsAndDeletions() {
+  let a = datedDrive("2026-06-01T10:00:00Z", km: 950, liters: 76)
+  let b = datedDrive("2026-06-02T10:00:00Z", km: 50, liters: 3)
+  let c = datedDrive("2026-06-03T10:00:00Z", km: 1, liters: 0.01)
+  var data = WayJournalData(settings: settings(), trips: [initialTrip, a, b, c], fuelRecords: [])
+  let book = TicketBook(data: data, calendar: gmtCalendar)
+  #expect(book.trips.map(\.stamp) == [.scenic, .milestone, .scenic])
+  #expect(book.trips[1].highlights.count == 2)
+  data.trips[1].distance = 940
+  #expect(TicketBook(data: data).trips[1].stamp == .best)
+  data.trips.remove(at: 2)
+  let updated = TicketBook(data: data, includePeriods: false)
+  #expect(updated.trips.count == 2)
+  #expect(updated.trips.first?.serial == "0002")
+  #expect(updated.months.isEmpty)
+  data.trips = [initialTrip]
+  #expect(TicketBook(data: data).trips.isEmpty)
+}
+
+@Test func journalCoverBoundaries() {
+  let samples = [("04", RoadScene.moon), ("05", .dawn), ("09", .pass), ("16", .coast), ("19", .moon)]
+  for (hour, cover) in samples {
+    #expect(RoadScene.cover(at: date("2026-10-08T\(hour):00:00Z"), calendar: gmtCalendar) == cover)
+  }
+}
+
+#if os(iOS)
+import SwiftUI
+import UIKit
+
+@MainActor
+@Test func bundledPrintsAndTicketRendering() throws {
+  for name in RoadScene.allCases.map(\.rawValue) + ["Etching"] {
+    #expect(UIImage(named: name) != nil)
+  }
+  #expect(Bundle.main.url(forResource: "Feed", withExtension: "wav") != nil)
+  let records = (1...12).map { month in
+    datedDrive(String(format: "2026-%02d-08T12:00:00Z", month), km: 46, liters: 3.4)
+  }
+  let book = TicketBook(data: WayJournalData(settings: settings(), trips: records, fuelRecords: []))
+  for ticket in [book.trips.first, book.months.first, book.years.first] {
+    let receipt = try #require(ticket)
+    let paper = TicketPaper(ticket: receipt, stamped: true, includeNote: false)
+      .frame(width: 354)
+    let renderer = ImageRenderer(content: paper)
+    renderer.scale = 3
+    let image = try #require(renderer.uiImage)
+    #expect(image.size.width == 354)
+    #expect(image.size.height > 420)
+    #expect(image.pngData() != nil)
+  }
+}
+#endif

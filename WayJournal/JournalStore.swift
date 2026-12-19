@@ -40,8 +40,13 @@ final class JournalStore {
   }
 
   func commit(_ nextStore: WayJournalStore, message: String) {
+    let previous = store
     store = nextStore
     persist()
+    guard saveError == nil else {
+      store = previous
+      return
+    }
     showNotice(message)
   }
 

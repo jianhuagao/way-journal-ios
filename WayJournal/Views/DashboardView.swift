@@ -3,9 +3,7 @@ import SwiftUI
 struct DashboardView: View {
   @Environment(JournalStore.self) private var journal
   @Binding var selectedTab: AppTab
-  @State private var appeared = false
   @State private var isAddVehiclePresented = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var data: WayJournalData { journal.data }
   private var latestTrip: TripRecord? {
@@ -15,57 +13,167 @@ struct DashboardView: View {
     FuelCalculation.latestFuelRecord(data.fuelRecords)
   }
 
+  @Environment(BackgroundStore.self) private var background
+  @AppStorage("journalCover") private var cover = "auto"
+  @State private var showDetails = false
+  @State private var receipt: TravelReceipt?
+  @State private var showAlbum = false
+  @Environment(\.verticalSizeClass) private var verticalSize
+
   var body: some View {
     let figures = DashboardFigures.compute(data: data)
-    NavigationStack {
-      ScrollView {
-        VStack(spacing: Design.cardSpacing) {
-          heroCard(figures)
-            .staggeredEntrance(index: 0, appeared: appeared)
-          latestTripCard(figures)
-            .staggeredEntrance(index: 1, appeared: appeared)
-          if figures.latestDrivingTrip != nil {
-            heatmapCard
-              .staggeredEntrance(index: 2, appeared: appeared)
+    TimelineView(.everyMinute) { tick in
+      let scene = RoadScene(rawValue: cover) ?? .cover(at: tick.date)
+      let ink = background.resolvedTextColor ?? (scene == .moon ? Color.white : Color.journalInk)
+      GeometryReader { proxy in
+        ScrollView {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack {
+              Text("Way Journal")
+                .font(.custom("Baskerville-Italic", size: 29, relativeTo: .title))
+                .foregroundStyle(ink)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .accessibilityAddTraits(.isHeader)
+              Spacer()
+              vehicleMenu
+            }
+            Button {
+              showDetails = true
+            } label: {
+              rangeLabel(figures, ink: ink)
+                .foregroundStyle(ink)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("查看车辆详情、本月摘要和驾驶热力图")
+            Spacer(minLength: 20)
+            lastReceipt(figures)
           }
-          recordCallToAction
-            .staggeredEntrance(index: 3, appeared: appeared)
-          monthSummaryCard(figures)
-            .staggeredEntrance(index: 4, appeared: appeared)
-          latestFuelCard
-            .staggeredEntrance(index: 5, appeared: appeared)
-          insightCard(figures)
-            .staggeredEntrance(index: 6, appeared: appeared)
-          if data.trips.isEmpty && data.fuelRecords.isEmpty {
-            EmptyStateView(
-              systemImage: "car.side",
-              title: "还没有车辆状态",
-              message: "先在“记录”里录入第一条车辆状态，之后每次行驶结束再补一条。"
-            )
-            .staggeredEntrance(index: 7, appeared: appeared)
-          }
+          .padding(.horizontal, 22)
+          .padding(.top, 10)
+          .padding(.bottom, 12)
+          .frame(maxWidth: 620, minHeight: proxy.size.height, alignment: .topLeading)
+          .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
+        .scrollBounceBehavior(.basedOnSize)
       }
-      .journalBackground()
-      .navigationTitle("概览")
-      .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          vehicleMenu
+      .background {
+        if background.hasImage {
+          Color.clear.journalBackground()
+        } else {
+          RoadArtwork(scene: scene)
+            .ignoresSafeArea()
         }
-      }
-      .onAppear { appeared = true }
-      .sheet(isPresented: $isAddVehiclePresented) {
-        AddVehicleSheet()
       }
     }
+    .sheet(isPresented: $isAddVehiclePresented) { AddVehicleSheet() }
+    .sheet(isPresented: $showDetails) {
+      NavigationStack {
+        ScrollView {
+          VStack(spacing: Design.cardSpacing) {
+            heroCard(figures)
+            insightCard(figures)
+            monthSummaryCard(figures)
+            latestTripCard(figures)
+            if figures.latestDrivingTrip != nil { heatmapCard }
+            latestFuelCard
+          }
+          .padding()
+        }
+        .journalBackground()
+        .navigationTitle(data.settings.carName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .confirmationAction) {
+            Button("完成") { showDetails = false }
+          }
+        }
+      }
+    }
+    .fullScreenCover(item: $receipt) { ReceiptView(ticket: $0) }
+    .sheet(isPresented: $showAlbum) { ReceiptAlbum() }
+  }
+
+  private func rangeLabel(_ figures: DashboardFigures, ink: Color) -> some View {
+    let compact = verticalSize == .compact
+    let hasRecord = !data.trips.isEmpty || !data.fuelRecords.isEmpty
+    return VStack(alignment: .leading, spacing: 3) {
+      HStack(spacing: 6) {
+        Text("预计续航")
+        Image(systemName: "chevron.right").font(.caption2.bold())
+      }
+      .font(.system(.headline, design: .serif))
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Text(figures.rangeConsumption > 0 ? String(format: "%.0f", figures.estimatedRange) : "—")
+          .font(.custom("Baskerville-Italic", fixedSize: compact ? 60 : 86))
+          .contentTransition(.numericText(value: figures.estimatedRange))
+        Text("km").font(.custom("Baskerville-Italic", size: 28, relativeTo: .title))
+      }
+      .lineLimit(1)
+      .minimumScaleFactor(0.55)
+      if hasRecord {
+        HStack(spacing: 10) {
+          Image(systemName: "fuelpump")
+          Text(Format.editableNumber(figures.currentFuelRemaining) + " L · \(figures.fuelPercent)%")
+            .font(.system(.title3, design: .serif)).monospacedDigit()
+        }
+        ProgressView(value: figures.fuelProgress)
+          .tint(ink).frame(width: 152).padding(.top, 4)
+          .accessibilityHidden(true)
+        if figures.lowRangeAlert || figures.hasConsumptionAlert {
+          Label(figures.lowRangeAlert ? "建议加油" : "近期油耗偏高", systemImage: "exclamationmark.circle")
+            .font(.footnote.bold()).padding(.top, 5)
+        }
+      } else {
+        Text("记录初始里程，开启第一程").font(.subheadline)
+      }
+    }
+    .padding(.top, compact ? 0 : 12)
+  }
+
+  private func lastReceipt(_ figures: DashboardFigures) -> some View {
+    Button {
+      if let last = figures.latestDrivingTrip {
+        receipt = TicketBook(data: data, includePeriods: false).trips.first { $0.id == last.id }
+      } else {
+        selectedTab = .record
+      }
+    } label: {
+      HStack(spacing: 9) {
+        if let last = figures.latestDrivingTrip {
+          Image(systemName: "doc.text").font(.title3)
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              Text("上次行程")
+              Spacer()
+              Text(Format.kilometers(last.distance))
+              Text(Format.money(last.cost))
+            }
+            VStack(alignment: .leading) {
+              Text("上次行程")
+              Text(Format.kilometers(last.distance) + " · " + Format.money(last.cost))
+                .font(.footnote)
+            }
+          }
+        } else {
+          Label(latestTrip == nil ? "录入初始数据" : "记录第一趟行程", systemImage: "plus")
+          Spacer()
+        }
+        Image(systemName: "chevron.right").font(.caption.bold())
+      }
+      .font(.system(.body, design: .serif))
+      .padding(.horizontal, 8)
+      .frame(maxWidth: .infinity, minHeight: 42)
+    }
+    .buttonStyle(.glass)
+    .controlSize(.large)
   }
 
   private var vehicleMenu: some View {
     Menu {
+      Button("车辆详情", systemImage: "gauge.with.dots.needle.50percent") { showDetails = true }
+      Button("行程票夹", systemImage: "ticket") { showAlbum = true }
+      Divider()
       ForEach(journal.store.vehicles, id: \.settings.id) { vehicle in
         Button {
           journal.switchVehicle(id: vehicle.settings.id)
@@ -84,8 +192,9 @@ struct DashboardView: View {
         Label("新增车辆", systemImage: "plus")
       }
     } label: {
-      Label(data.settings.carName, systemImage: "car.side")
-        .lineLimit(1)
+      Image(systemName: "car")
+        .frame(width: 44, height: 44)
+        .glassEffect(.regular.interactive(), in: .circle)
     }
     .accessibilityLabel("切换车辆，当前 \(data.settings.carName)")
   }
@@ -245,43 +354,6 @@ struct DashboardView: View {
     }
     .padding(20)
     .cardSurface()
-  }
-
-  private var recordCallToAction: some View {
-    Button {
-      withAnimation(Design.spring(reduceMotion: reduceMotion)) {
-        selectedTab = .record
-      }
-    } label: {
-      HStack(spacing: 14) {
-        Image(systemName: "plus.circle.fill")
-          .font(.title)
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(latestTrip != nil ? "记录一次行程" : "录入初始数据")
-            .font(.headline)
-          Text(
-            latestTrip != nil
-              ? "里程、油量、加油情况" : "里程、油量、历史油费"
-          )
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-        }
-        Spacer()
-        Image(systemName: "chevron.right")
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(.tertiary)
-          .accessibilityHidden(true)
-      }
-      .padding(18)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .glassEffect(
-        .regular.interactive(),
-        in: RoundedRectangle(
-          cornerRadius: 26, style: .continuous))
-    }
-    .buttonStyle(PressableButtonStyle())
-    .accessibilityHint("打开记录页")
   }
 
   private func monthSummaryCard(_ figures: DashboardFigures) -> some View {

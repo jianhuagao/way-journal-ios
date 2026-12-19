@@ -38,6 +38,8 @@ struct RecordView: View {
   @State private var historicalCostText: String
   @State private var initialPriceText: String
   @State private var errorMessage: String?
+  @State private var receipt: TravelReceipt?
+  @AppStorage("printTickets") private var autoPrint = true
   @State private var saveCount = 0
   @State private var errorCount = 0
   @FocusState private var focusedField: String?
@@ -251,6 +253,9 @@ struct RecordView: View {
         }
       }
       .onAppear(perform: prepareInitialState)
+      .fullScreenCover(item: $receipt) { ticket in
+        ReceiptView(ticket: ticket, printing: true)
+      }
       .sensoryFeedback(.success, trigger: saveCount)
       .sensoryFeedback(.error, trigger: errorCount)
     }
@@ -618,6 +623,15 @@ struct RecordView: View {
         journal.commitData(
           nextData,
           message: isInitialRecord ? "初始数据已保存。" : "行程已保存。")
+      }
+      if let issue = journal.saveError {
+        errorMessage = issue
+        errorCount += 1
+        return
+      }
+      if editingTrip == nil, autoPrint, let added = nextData.trips.last, added.distance > 0 {
+        receipt = TicketBook(data: nextData, includePeriods: false).trips.first { $0.id == added.id }
+        journal.dismissNotice()
       }
       errorMessage = nil
       saveCount += 1

@@ -9,6 +9,9 @@ struct SettingsView: View {
   @Environment(SyncStore.self) private var sync
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  @AppStorage("journalCover") private var cover = "auto"
+  @AppStorage("printTickets") private var autoPrint = true
+  @AppStorage("printerSound") private var sound = true
   @State private var carNameText = ""
   @State private var isAddVehiclePresented = false
   @State private var vehiclePendingDelete: WayJournalData?
@@ -125,6 +128,16 @@ struct SettingsView: View {
   private var appearanceCard: some View {
     VStack(alignment: .leading, spacing: 14) {
       SectionTitle(title: "外观", systemImage: "photo")
+      Toggle("保存行程后出示小票", isOn: $autoPrint)
+      Toggle("出单音效", isOn: $sound).disabled(!autoPrint)
+      if !background.hasImage {
+        Picker("首页插画", selection: $cover) {
+          Text("随时段和季节变化").tag("auto")
+          ForEach(RoadScene.allCases, id: \.rawValue) { scene in
+            Text(scene.title).tag(scene.rawValue)
+          }
+        }
+      }
       if let image = background.image {
         Image(uiImage: image)
           .resizable()
