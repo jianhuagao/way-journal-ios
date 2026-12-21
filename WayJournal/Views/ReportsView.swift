@@ -2,6 +2,7 @@ import Charts
 import SwiftUI
 
 struct ReportsView: View {
+  @Environment(\.journalBottomClearance) private var barClearance
   @Environment(JournalStore.self) private var journal
   @State private var range: ReportRange = .all
   @State private var focus: Focus = .efficiency
@@ -53,6 +54,7 @@ struct ReportsView: View {
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
       }
+      .safeAreaPadding(.bottom, barClearance)
       .journalBackground()
       .navigationTitle("行车分析")
       .navigationBarTitleDisplayMode(.inline)

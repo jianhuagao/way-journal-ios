@@ -5,6 +5,7 @@ import SwiftUI
 /// modes, conversions, warnings, and validation mirror the web
 /// RecordView.
 struct RecordView: View {
+  @Environment(\.journalBottomClearance) private var barClearance
   @Environment(JournalStore.self) private var journal
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -237,6 +238,7 @@ struct RecordView: View {
           Design.spring(reduceMotion: reduceMotion), value: refueled)
       }
       .scrollDismissesKeyboard(.interactively)
+      .safeAreaPadding(.bottom, editingTrip == nil ? barClearance : 0)
       .journalBackground()
       .navigationBarTitleDisplayMode(.inline)
       .navigationTitle(

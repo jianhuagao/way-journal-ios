@@ -444,7 +444,7 @@ struct RoadArtwork: View {
         .allowsHitTesting(false)
         .overlay {
           if wide {
-            let sky = scene == .moon ? Color.black : Color(red: 1, green: 0.96, blue: 0.85)
+            let sky = scene.isNight ? Color.black : Color(red: 1, green: 0.96, blue: 0.85)
             LinearGradient(colors: [sky.opacity(0.92), sky.opacity(0.6), .clear],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
           }
@@ -532,4 +532,10 @@ struct JournalCover: View {
     }
     .clipShape(RoundedRectangle(cornerRadius: 22))
   }
+}
+
+// The bar floats over the tab host. Reserve its measured footprint inside
+// each tab so a full-bleed wallpaper can continue behind the glass.
+extension EnvironmentValues {
+  @Entry var journalBottomClearance: CGFloat = 0
 }

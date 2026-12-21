@@ -209,6 +209,12 @@ private struct Postmark: View {
       case .dawn: return "sunrise"
       case .pass: return "mountain.2"
       case .moon: return "moon.stars"
+      case .sakura: return "camera.macro"
+      case .bamboo: return "leaf"
+      case .lavender: return "sun.max"
+      case .dunes: return "sunset"
+      case .snow: return "snowflake"
+      case .aurora: return "sparkles"
       }
     }
   }

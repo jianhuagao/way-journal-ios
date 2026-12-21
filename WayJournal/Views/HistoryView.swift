@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HistoryView: View {
+  @Environment(\.journalBottomClearance) private var barClearance
   @Environment(JournalStore.self) private var journal
   @Binding var selectedTab: AppTab
 
@@ -117,15 +118,25 @@ struct HistoryView: View {
 
   var body: some View {
     NavigationStack {
-      Group {
-        if segment == .book {
-          handbook
-        } else if segment == .trips {
-          tripList
-        } else {
-          fuelList
+      List {
+        journalHeader
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+          .buttonStyle(.borderless)
+        Group {
+          switch segment {
+          case .book: handbook
+          case .trips: tripList
+          case .fuels: fuelList
+          }
         }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
       }
+      .listStyle(.plain)
+      .scrollContentBackground(.hidden)
+      .scrollDismissesKeyboard(.interactively)
+      .safeAreaPadding(.bottom, barClearance)
       .journalBackground()
       .navigationTitle("行程手册")
       .navigationBarTitleDisplayMode(.large)
@@ -201,7 +212,7 @@ struct HistoryView: View {
           Label(segment == .fuels ? "新增加油" : "新增行程", systemImage: "plus")
         }.labelStyle(.iconOnly)
       }.buttonStyle(.glass)
-      Picker("记录类型", selection: $segment) {
+      Picker("记录类型", selection: $segment.animation(Design.snappySpring(reduceMotion: reduceMotion))) {
         ForEach(Segment.allCases, id: \.self) { option in
           Text(option.label).tag(option)
         }
@@ -238,45 +249,39 @@ struct HistoryView: View {
     let volumes = Dictionary(grouping: chapters.keys, by: { String($0.prefix(4)) })
     let warnings = Statistics.consumptionAnomalyTexts(trips: Statistics.visibleTrips(data))
     let prices = Statistics.fuelPriceAnomalyTexts(records: data.fuelRecords)
-    return ScrollView {
-      LazyVStack(alignment: .leading, spacing: 14) {
-        journalHeader
-        if items.isEmpty {
-          if data.trips.isEmpty && data.fuelRecords.isEmpty {
-            ContentUnavailableView("手册还没有翻开", systemImage: "book", description: Text("记录初始里程，写下第一页。"))
-          } else { noResultsView }
+    return Group {
+      if items.isEmpty {
+        if data.trips.isEmpty && data.fuelRecords.isEmpty {
+          ContentUnavailableView("手册还没有翻开", systemImage: "book", description: Text("记录初始里程，写下第一页。"))
+        } else { noResultsView }
+      }
+      ForEach(volumes.keys.sorted(by: >), id: \.self) { year in
+        if let volume = book.years.first(where: { $0.serial == year }) {
+          Button { receipt = volume } label: {
+            volumeCover(volume)
+          }.buttonStyle(PressableButtonStyle())
         }
-        ForEach(volumes.keys.sorted(by: >), id: \.self) { year in
-          if let volume = book.years.first(where: { $0.serial == year }) {
-            Button { receipt = volume } label: {
-              volumeCover(volume)
-            }.buttonStyle(PressableButtonStyle())
-          }
-          ForEach((volumes[year] ?? []).sorted(by: >), id: \.self) { key in
-            let monthly = book.months.first { $0.serial == key.replacingOccurrences(of: "-", with: ".") }
-            chapterHeader(key, monthly)
-            if !folded.contains(key) {
-              ForEach((chapters[key] ?? []).sorted { ISODate.timeInterval($0.date) > ISODate.timeInterval($1.date) }) { entry in
-                switch entry {
-                case .drive(let trip):
-                  if let ticket = tickets[trip.id] {
-                    driveStub(ticket, fills: fills[trip.id] ?? [], warning: warnings[trip.id])
-                  } else {
-                    tripRow(trip, anomaly: warnings[trip.id])
-                      .contextMenu { tripMenu(trip) }
-                  }
-                case .fill(let fill):
-                  fuelStub(fill, warning: prices[fill.id])
+        ForEach((volumes[year] ?? []).sorted(by: >), id: \.self) { key in
+          let monthly = book.months.first { $0.serial == key.replacingOccurrences(of: "-", with: ".") }
+          chapterHeader(key, monthly)
+          if !folded.contains(key) {
+            ForEach((chapters[key] ?? []).sorted { ISODate.timeInterval($0.date) > ISODate.timeInterval($1.date) }) { entry in
+              switch entry {
+              case .drive(let trip):
+                if let ticket = tickets[trip.id] {
+                  driveStub(ticket, fills: fills[trip.id] ?? [], warning: warnings[trip.id])
+                } else {
+                  tripRow(trip, anomaly: warnings[trip.id])
+                    .contextMenu { tripMenu(trip) }
                 }
+              case .fill(let fill):
+                fuelStub(fill, warning: prices[fill.id])
               }
             }
           }
         }
       }
-      .frame(maxWidth: 650)
-      .padding(.horizontal, 16).padding(.bottom, 30)
-      .frame(maxWidth: .infinity)
-    }.scrollDismissesKeyboard(.interactively)
+    }
   }
 
   private func volumeCover(_ volume: TravelReceipt) -> some View {
@@ -405,68 +410,75 @@ struct HistoryView: View {
     }
   }
 
+  private func scene(for iso: String?) -> RoadScene {
+    guard let iso, let date = ISODate.parse(iso) else { return .coast }
+    return .cover(at: date)
+  }
+
+  private func entryHeading(date: String, value: String, latest: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(Format.dateTime(isoString: date))
+        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      HStack(spacing: 6) {
+        Text(value).font(.system(.title2, design: .serif, weight: .semibold))
+          .lineLimit(1).minimumScaleFactor(0.7)
+        if latest { Text("最新").font(.caption2.bold()).foregroundStyle(.teal) }
+      }
+    }
+  }
+
   // MARK: Trips
 
   @ViewBuilder
   private var tripList: some View {
     let trips = filteredTrips
     if allTrips.isEmpty {
-      ScrollView {
-        journalHeader.padding(.horizontal)
-        EmptyStateView(
-          systemImage: "gauge", title: "暂无行程记录",
-          message: "在“记录”页保存行程后会出现在这里。"
-        )
-        .padding(16)
-      }
+      EmptyStateView(
+        systemImage: "gauge", title: "暂无行程记录",
+        message: "在“记录”页保存行程后会出现在这里。"
+      )
     } else if trips.isEmpty {
-      ScrollView { journalHeader.padding(.horizontal); noResultsView }
+      noResultsView
     } else {
       let anomalies = Statistics.consumptionAnomalyTexts(
         trips: Statistics.visibleTrips(data))
-      List {
-        journalHeader
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
-          .buttonStyle(.borderless)
-        ForEach(
-          Statistics.groupHistory(trips, date: \.date)
-        ) { group in
-          Section {
-            ForEach(group.records) { trip in
-              tripRow(trip, anomaly: anomalies[trip.id])
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .swipeActions(edge: .leading) {
-                  Button {
-                    beginDateEdit(trip: trip)
-                  } label: {
-                    Label("改时间", systemImage: "clock")
-                  }
-                  .tint(.indigo)
-                  Button {
-                    tripBeingEdited = trip
-                  } label: {
-                    Label("编辑", systemImage: "pencil")
-                  }
-                  .tint(.blue)
+      let stats = Statistics.tripStats(trips.filter { !isBaseline($0) })
+      JournalCover(scene: scene(for: trips.first?.date), title: data.settings.carName,
+                   chapter: "行程记录  /  \(stats.count) 次",
+                   detail: Format.kilometers(stats.distance) + "  ·  行驶油费 " + Format.money(stats.cost))
+      ForEach(
+        Statistics.groupHistory(trips, date: \.date)
+      ) { group in
+        Section {
+          ForEach(group.records) { trip in
+            tripRow(trip, anomaly: anomalies[trip.id])
+              .swipeActions(edge: .leading) {
+                Button {
+                  beginDateEdit(trip: trip)
+                } label: {
+                  Label("改时间", systemImage: "clock")
                 }
-                .swipeActions(edge: .trailing) {
-                  Button(role: .destructive) {
-                    requestDeleteTrip(trip)
-                  } label: {
-                    Label("删除", systemImage: "trash")
-                  }
+                .tint(.indigo)
+                Button {
+                  tripBeingEdited = trip
+                } label: {
+                  Label("编辑", systemImage: "pencil")
                 }
-            }
-          } header: {
-            Text(group.title)
-              .backgroundText()
+                .tint(.blue)
+              }
+              .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                  requestDeleteTrip(trip)
+                } label: {
+                  Label("删除", systemImage: "trash")
+                }
+              }
           }
+        } header: {
+          Text(group.title)
+            .backgroundText()
         }
       }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
     }
   }
 
@@ -534,12 +546,11 @@ struct HistoryView: View {
         summaryText("剩余油量 \(Format.fuel(snapshot.fuelRemaining))")
       }
 
-      Text("初始里程与历史油费只计入报表「全部」，不计入本月/上月/一年。左滑可编辑数值或修改时间，时间可一直往前调。")
+      Text("初始里程与历史油费只计入报表「全部」，不计入本月/上月/一年。点上方按钮可编辑数值或修改时间，时间可一直往前调。")
         .font(.footnote)
         .foregroundStyle(.secondary)
     }
-    .padding(16)
-    .cardSurface()
+    .page()
     .accessibilityElement(children: .contain)
   }
 
@@ -550,24 +561,10 @@ struct HistoryView: View {
     let isExpanded = expandedIDs.contains(trip.id)
     return VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .top, spacing: 12) {
-        Image(systemName: "gauge")
-          .font(.body)
-          .frame(width: 42, height: 42)
-          .background(.thinMaterial, in: Circle())
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 8) {
-            Text(Format.dateOnly(isoString: trip.date))
-              .font(.headline)
-              .lineLimit(1)
-            if isLatest {
-              StatusPill(label: "最新")
-            }
-          }
-          Text(Format.timeOnly(isoString: trip.date))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
+        SceneStrip(scene: trip.distance >= 100 ? .pass : scene(for: trip.date))
+          .frame(width: 55, height: 68)
+          .clipShape(RoundedRectangle(cornerRadius: 5))
+        entryHeading(date: trip.date, value: Format.kilometers(trip.distance), latest: isLatest)
         Spacer()
         Button {
           tripBeingEdited = trip
@@ -579,15 +576,12 @@ struct HistoryView: View {
         .accessibilityLabel("编辑行程")
       }
 
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
-        alignment: .leading, spacing: 6
-      ) {
-        summaryText("行驶 \(Format.kilometers(trip.distance))")
-        summaryText(
-          "油耗 \(Format.fuelConsumption(trip.fuelConsumption))")
-        summaryText("花费 \(Format.money(trip.cost))")
+      if !trip.note.isEmpty && !isExpanded {
+        Text(trip.note).font(.subheadline).lineLimit(2)
       }
+      Divider()
+      Text(Format.fuelConsumption(trip.fuelConsumption) + "   ·   油费 " + Format.money(trip.cost))
+        .font(.subheadline.monospacedDigit())
 
       if let anomaly {
         StatusPill(label: anomaly, tint: .orange)
@@ -627,8 +621,7 @@ struct HistoryView: View {
         }
       }
     }
-    .padding(16)
-    .cardSurface()
+    .page()
     .accessibilityElement(children: .contain)
   }
 
@@ -638,68 +631,59 @@ struct HistoryView: View {
   private var fuelList: some View {
     let records = filteredFuel
     if sortedFuel.isEmpty {
-      ScrollView {
-        journalHeader.padding(.horizontal)
-        EmptyStateView(
-          systemImage: "fuelpump", title: "暂无加油记录",
-          message: "记录行程时勾选“本次加过油”，或点右上角单独新增。"
-        )
-        .padding(16)
-      }
+      EmptyStateView(
+        systemImage: "fuelpump", title: "暂无加油记录",
+        message: "记录行程时勾选“本次加过油”，或点右上角单独新增。"
+      )
     } else if records.isEmpty {
-      ScrollView { journalHeader.padding(.horizontal); noResultsView }
+      noResultsView
     } else {
       // Anomaly hints always use the full record set, not the
       // filtered subset.
       let anomalies = Statistics.fuelPriceAnomalyTexts(
         records: sortedFuel)
-      List {
-        journalHeader
-          .listRowBackground(Color.clear)
-          .listRowSeparator(.hidden)
-          .buttonStyle(.borderless)
-        ForEach(
-          Statistics.groupHistory(records, date: \.date)
-        ) { group in
-          Section {
-            ForEach(group.records) { record in
-              fuelRow(record, anomaly: anomalies[record.id])
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .swipeActions(edge: .leading) {
+      let liters = records.reduce(0.0) { $0 + $1.fuelAdded }
+      let total = records.reduce(0.0) { $0 + $1.totalCost }
+      JournalCover(scene: scene(for: records.first?.date), title: data.settings.carName,
+                   chapter: "加油记录  /  \(records.count) 笔",
+                   detail: Format.fuel(liters) + "  ·  合计 " + Format.money(total))
+      ForEach(
+        Statistics.groupHistory(records, date: \.date)
+      ) { group in
+        Section {
+          ForEach(group.records) { record in
+            fuelRow(record, anomaly: anomalies[record.id])
+              .swipeActions(edge: .leading) {
+                Button {
+                  beginDateEdit(record: record)
+                } label: {
+                  Label("改时间", systemImage: "clock")
+                }
+                .tint(.indigo)
+                if record.relatedTripID == nil {
                   Button {
-                    beginDateEdit(record: record)
+                    fuelBeingEdited = record
                   } label: {
-                    Label("改时间", systemImage: "clock")
+                    Label("编辑", systemImage: "pencil")
                   }
-                  .tint(.indigo)
-                  if record.relatedTripID == nil {
-                    Button {
-                      fuelBeingEdited = record
-                    } label: {
-                      Label("编辑", systemImage: "pencil")
-                    }
-                    .tint(.blue)
+                  .tint(.blue)
+                }
+              }
+              .swipeActions(edge: .trailing) {
+                if record.relatedTripID == nil {
+                  Button(role: .destructive) {
+                    requestDeleteFuel(record)
+                  } label: {
+                    Label("删除", systemImage: "trash")
                   }
                 }
-                .swipeActions(edge: .trailing) {
-                  if record.relatedTripID == nil {
-                    Button(role: .destructive) {
-                      requestDeleteFuel(record)
-                    } label: {
-                      Label("删除", systemImage: "trash")
-                    }
-                  }
-                }
-            }
-          } header: {
-            Text(group.title)
-              .backgroundText()
+              }
           }
+        } header: {
+          Text(group.title)
+            .backgroundText()
         }
       }
-      .listStyle(.plain)
-      .scrollContentBackground(.hidden)
     }
   }
 
@@ -708,24 +692,15 @@ struct HistoryView: View {
     let isExpanded = expandedIDs.contains(record.id)
     return VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .top, spacing: 12) {
-        Image(systemName: "fuelpump")
-          .font(.body)
-          .frame(width: 42, height: 42)
-          .background(.thinMaterial, in: Circle())
+        Image(systemName: "fuelpump.fill")
+          .font(.title2)
+          .frame(width: 48, height: 48)
+          .overlay(Circle().stroke(lineWidth: 1.5))
+          .overlay(Circle().inset(by: 4).stroke(style: StrokeStyle(lineWidth: 1, dash: [2, 3])))
+          .foregroundStyle(Color(red: 0.64, green: 0.26, blue: 0.12))
+          .rotationEffect(.degrees(-9))
           .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 8) {
-            Text(Format.dateOnly(isoString: record.date))
-              .font(.headline)
-              .lineLimit(1)
-            if isLatest {
-              StatusPill(label: "最新")
-            }
-          }
-          Text(Format.timeOnly(isoString: record.date))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
+        entryHeading(date: record.date, value: Format.money(record.totalCost), latest: isLatest)
         Spacer()
         if record.relatedTripID == nil {
           Button {
@@ -739,13 +714,14 @@ struct HistoryView: View {
         }
       }
 
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 130), spacing: 8)],
-        alignment: .leading, spacing: 6
-      ) {
-        summaryText("加油 \(Format.fuel(record.fuelAdded))")
-        summaryText("总金额 \(Format.money(record.totalCost))")
-        summaryText("油价 \(Format.fuelPrice(record.pricePerLiter))")
+      if !record.station.isEmpty {
+        Text(record.station).font(.system(.headline, design: .serif))
+      }
+      Divider()
+      Text(Format.fuel(record.fuelAdded) + "   ×   " + Format.fuelPrice(record.pricePerLiter))
+        .font(.subheadline.monospacedDigit())
+      if record.relatedTripID != nil {
+        Label("随行程估算加油", systemImage: "link").font(.caption).foregroundStyle(.secondary)
       }
 
       if let anomaly {
@@ -760,16 +736,7 @@ struct HistoryView: View {
           StatRow(
             title: "加油后剩余",
             value: Format.fuel(record.fuelRemainingAfter))
-          if !record.station.isEmpty {
-            Text(record.station)
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-          }
-          if record.relatedTripID != nil {
-            Text("随行程估算加油")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-          } else if !record.note.isEmpty {
+          if record.relatedTripID == nil && !record.note.isEmpty {
             Text(record.note)
               .font(.subheadline)
               .foregroundStyle(.secondary)
@@ -780,8 +747,7 @@ struct HistoryView: View {
 
       expandButton(isExpanded: isExpanded, id: record.id)
     }
-    .padding(16)
-    .cardSurface()
+    .page()
     .accessibilityElement(children: .contain)
   }
 

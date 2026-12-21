@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 enum AppTab: Hashable, CaseIterable {
@@ -22,6 +23,9 @@ struct ContentView: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+  @State private var barHeight: CGFloat = 65
+  @State private var keyboardVisible = false
 
   private var useClearBar: Bool {
     clearTabBar && widthClass == .compact && heightClass == .regular &&
@@ -53,11 +57,21 @@ struct ContentView: View {
           .toolbarVisibility(useClearBar ? .hidden : .automatic, for: .tabBar)
       }
     }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      if useClearBar {
+    .environment(\.journalBottomClearance, useClearBar && !keyboardVisible ? barHeight + 12 : 0)
+    .overlay(alignment: .bottom) {
+      if useClearBar && !keyboardVisible {
         ClearJournalTabs(selected: $selectedTab)
           .padding(.horizontal, 18).padding(.bottom, 5)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if height > 0 { barHeight = height }
+          }
       }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+      keyboardVisible = true
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+      keyboardVisible = false
     }
     .overlay(alignment: .top) {
       if let notice = journal.notice {
@@ -98,6 +112,7 @@ struct ContentView: View {
 
 private struct ClearJournalTabs: View {
   @Binding var selected: AppTab
+  @Namespace private var lens
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func item(_ tab: AppTab) -> (String, String) {
@@ -111,34 +126,42 @@ private struct ClearJournalTabs: View {
   }
 
   var body: some View {
-    HStack(spacing: 0) {
-      ForEach(AppTab.allCases, id: \.self) { tab in
-        let active = tab == selected
-        let label = item(tab)
-        Button {
-          selected = tab
-        } label: {
-          VStack(spacing: 3) {
-            Image(systemName: label.1)
-              .symbolVariant(active ? .fill : SymbolVariants.none)
-              .font(.system(size: 20, weight: .medium))
-            Text(label.0).font(.caption2.weight(.semibold))
-          }
-          .foregroundStyle(active ? Color.journalInk : Color.white)
-          .frame(maxWidth: .infinity, minHeight: 50)
-          .background {
-            if active {
-              Capsule().fill(Color(red: 1, green: 0.96, blue: 0.86))
+    GlassEffectContainer(spacing: 0) {
+      HStack(spacing: 0) {
+        ForEach(AppTab.allCases, id: \.self) { tab in
+          let active = tab == selected
+          let label = item(tab)
+          Button {
+            selected = tab
+          } label: {
+            VStack(spacing: 3) {
+              Image(systemName: label.1)
+                .scaleEffect(active && !reduceMotion ? 1.10 : 1)
+                .symbolVariant(active ? .fill : SymbolVariants.none)
+                .font(.system(size: 20, weight: .medium))
+              Text(label.0).font(.caption2.weight(.semibold))
             }
+            .foregroundStyle(active ? Color.journalInk : Color.white)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background {
+              if active {
+                Color.clear
+                  .glassEffect(.regular.tint(Color(red: 1, green: 0.96, blue: 0.86).opacity(0.86)).interactive(), in: .capsule)
+                  .glassEffectID("selection", in: lens)
+                  .glassEffectTransition(.matchedGeometry)
+                  .allowsHitTesting(false)
+              }
+            }
+            .contentShape(Rectangle())
           }
-          .contentShape(Rectangle())
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(active ? .isSelected : [])
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
       }
+      .padding(5)
     }
-    .padding(5)
+    .sensoryFeedback(.selection, trigger: selected)
     .glassEffect(.clear.tint(.black.opacity(selected == .dashboard ? 0.32 : 0.55)).interactive(), in: .capsule)
-    .animation(Design.snappySpring(reduceMotion: reduceMotion), value: selected)
+    .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.20), value: selected)
   }
 }

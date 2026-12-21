@@ -6,23 +6,45 @@ enum RoadScene: String, CaseIterable, Sendable {
   case moon = "Moon"
   case pass = "Pass"
 
+  case sakura = "Sakura"
+  case bamboo = "Bamboo"
+  case lavender = "Lavender"
+  case dunes = "Dunes"
+  case snow = "Snow"
+  case aurora = "Aurora"
+
+  var isNight: Bool { self == .moon || self == .aurora }
+
   var title: String {
     switch self {
     case .coast: "海岸公路"
     case .dawn: "湖畔晨雾"
     case .moon: "月下海湾"
     case .pass: "金秋山道"
+    case .sakura: "樱花小径"
+    case .bamboo: "雨后茶山"
+    case .lavender: "薰衣草之丘"
+    case .dunes: "大漠落日"
+    case .snow: "雪岭晴空"
+    case .aurora: "极光峡湾"
     }
   }
 
   static func cover(at date: Date, calendar: Calendar = .current) -> Self {
     let hour = calendar.component(.hour, from: date)
+    let month = calendar.component(.month, from: date)
+    let winter = month == 12 || month <= 2
+    if winter && (hour >= 22 || hour < 4) { return .aurora }
     if hour < 5 || hour >= 19 { return .moon }
     if hour < 9 { return .dawn }
-    if (9...11).contains(calendar.component(.month, from: date)) && hour < 16 {
-      return .pass
+    if hour >= 17 { return .dunes }
+    if hour >= 16 { return .coast }
+    switch month {
+    case 3...5: return hour < 12 ? .sakura : .bamboo
+    case 6...8: return hour < 12 ? .lavender : .coast
+    case 9...11: return .pass
+    default: return .snow
     }
-    return .coast
   }
 }
 

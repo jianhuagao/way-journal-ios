@@ -596,6 +596,17 @@ private var gmtCalendar: Calendar {
   #expect(TicketBook(data: data).trips.isEmpty)
 }
 
+@Test func seasonalCovers() {
+  let samples: [(String, RoadScene)] = [
+    ("01-08T22", .aurora), ("02-08T10", .snow), ("03-08T11", .sakura),
+    ("05-08T12", .bamboo), ("07-08T09", .lavender), ("08-08T17", .dunes)
+  ]
+  for (time, expected) in samples {
+    #expect(RoadScene.cover(at: date("2026-\(time):00:00Z"), calendar: gmtCalendar) == expected)
+  }
+  #expect(Set(RoadScene.allCases.filter { $0.isNight }) == [.moon, .aurora])
+}
+
 @Test func journalCoverBoundaries() {
   let samples = [("04", RoadScene.moon), ("05", .dawn), ("09", .pass), ("16", .coast), ("19", .moon)]
   for (hour, cover) in samples {

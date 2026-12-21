@@ -4,6 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+  @Environment(\.journalBottomClearance) private var barClearance
   @Environment(JournalStore.self) private var journal
   @Environment(BackgroundStore.self) private var background
   @Environment(SyncStore.self) private var sync
@@ -60,6 +61,7 @@ struct SettingsView: View {
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
       }
+      .safeAreaPadding(.bottom, barClearance)
       .journalBackground()
       .navigationTitle("设置")
       .navigationBarTitleDisplayMode(.inline)

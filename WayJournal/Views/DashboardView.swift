@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DashboardView: View {
+  @Environment(\.journalBottomClearance) private var barClearance
   @Environment(JournalStore.self) private var journal
   @Binding var selectedTab: AppTab
   @State private var isAddVehiclePresented = false
@@ -24,7 +25,7 @@ struct DashboardView: View {
     let figures = DashboardFigures.compute(data: data)
     TimelineView(.everyMinute) { tick in
       let scene = RoadScene(rawValue: cover) ?? .cover(at: tick.date)
-      let ink = background.resolvedTextColor ?? (scene == .moon ? Color.white : Color.journalInk)
+      let ink = background.resolvedTextColor ?? (scene.isNight ? Color.white : Color.journalInk)
       GeometryReader { proxy in
         ScrollView {
           VStack(alignment: .leading, spacing: 12) {
@@ -50,12 +51,13 @@ struct DashboardView: View {
           }
           .padding(.horizontal, 22)
           .padding(.top, 10)
-          .padding(.bottom, 12)
+          .padding(.bottom, barClearance > 0 ? 0 : 12)
           .frame(maxWidth: 620, minHeight: proxy.size.height, alignment: .topLeading)
           .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
       }
+      .padding(.bottom, barClearance)
       .background {
         if background.hasImage {
           Color.clear.journalBackground()
