@@ -117,21 +117,7 @@ struct HistoryView: View {
 
   var body: some View {
     NavigationStack {
-      VStack(spacing: 12) {
-        Picker("记录类型", selection: $segment) {
-          ForEach(Segment.allCases, id: \.self) { option in
-            Text(option.label).tag(option)
-          }
-        }
-        .pickerStyle(.segmented)
-        .padding(16)
-        .cardSurface()
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-
-        filterBar
-          .padding(.horizontal, 16)
-
+      Group {
         if segment == .book {
           handbook
         } else if segment == .trips {
@@ -141,30 +127,9 @@ struct HistoryView: View {
         }
       }
       .journalBackground()
-      .navigationTitle("行程手册")
-      .navigationBarTitleDisplayMode(.inline)
+      .toolbar(.hidden, for: .navigationBar)
       .sheet(isPresented: $showAlbum) { ReceiptAlbum() }
       .fullScreenCover(item: $receipt) { ReceiptView(ticket: $0) }
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button("票夹", systemImage: "ticket") { showAlbum = true }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-          if segment == .fuels {
-            Button {
-              isAddingFuel = true
-            } label: {
-              Label("新增加油", systemImage: "plus")
-            }
-          } else {
-            Button {
-              selectedTab = .record
-            } label: {
-              Label("新增行程", systemImage: "plus")
-            }
-          }
-        }
-      }
       .alert(
         "删除这条行程记录？",
         isPresented: Binding(
@@ -215,6 +180,28 @@ struct HistoryView: View {
     }
   }
 
+  private var journalHeader: some View {
+    VStack(spacing: 12) {
+      HStack {
+        Text("行程手册").font(.system(.title2, design: .serif, weight: .semibold))
+          .backgroundText().accessibilityAddTraits(.isHeader)
+        Spacer()
+        Button("票夹", systemImage: "ticket") { showAlbum = true }
+        Button {
+          if segment == .fuels { isAddingFuel = true } else { selectedTab = .record }
+        } label: {
+          Label(segment == .fuels ? "新增加油" : "新增行程", systemImage: "plus")
+        }.labelStyle(.iconOnly)
+      }.buttonStyle(.glass)
+      Picker("记录类型", selection: $segment) {
+        ForEach(Segment.allCases, id: \.self) { option in
+          Text(option.label).tag(option)
+        }
+      }.pickerStyle(.segmented)
+      filterBar
+    }.padding(.top, 8)
+  }
+
   private enum Entry: Identifiable {
     case drive(TripRecord)
     case fill(FuelRecord)
@@ -246,6 +233,7 @@ struct HistoryView: View {
     let prices = Statistics.fuelPriceAnomalyTexts(records: data.fuelRecords)
     return ScrollView {
       LazyVStack(alignment: .leading, spacing: 14) {
+        journalHeader
         if items.isEmpty {
           if data.trips.isEmpty && data.fuelRecords.isEmpty {
             ContentUnavailableView("手册还没有翻开", systemImage: "book", description: Text("记录初始里程，写下第一页。"))
@@ -431,7 +419,7 @@ struct HistoryView: View {
   }
 
   private var noResultsView: some View {
-    ScrollView {
+    Group {
       VStack(spacing: 12) {
         EmptyStateView(
           systemImage: "magnifyingglass",
@@ -454,6 +442,7 @@ struct HistoryView: View {
     let trips = filteredTrips
     if allTrips.isEmpty {
       ScrollView {
+        journalHeader.padding(.horizontal)
         EmptyStateView(
           systemImage: "gauge", title: "暂无行程记录",
           message: "在“记录”页保存行程后会出现在这里。"
@@ -461,11 +450,15 @@ struct HistoryView: View {
         .padding(16)
       }
     } else if trips.isEmpty {
-      noResultsView
+      ScrollView { journalHeader.padding(.horizontal); noResultsView }
     } else {
       let anomalies = Statistics.consumptionAnomalyTexts(
         trips: Statistics.visibleTrips(data))
       List {
+        journalHeader
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+          .buttonStyle(.borderless)
         ForEach(
           Statistics.groupHistory(trips, date: \.date)
         ) { group in
@@ -676,6 +669,7 @@ struct HistoryView: View {
     let records = filteredFuel
     if sortedFuel.isEmpty {
       ScrollView {
+        journalHeader.padding(.horizontal)
         EmptyStateView(
           systemImage: "fuelpump", title: "暂无加油记录",
           message: "记录行程时勾选“本次加过油”，或点右上角单独新增。"
@@ -683,13 +677,17 @@ struct HistoryView: View {
         .padding(16)
       }
     } else if records.isEmpty {
-      noResultsView
+      ScrollView { journalHeader.padding(.horizontal); noResultsView }
     } else {
       // Anomaly hints always use the full record set, not the
       // filtered subset.
       let anomalies = Statistics.fuelPriceAnomalyTexts(
         records: sortedFuel)
       List {
+        journalHeader
+          .listRowBackground(Color.clear)
+          .listRowSeparator(.hidden)
+          .buttonStyle(.borderless)
         ForEach(
           Statistics.groupHistory(records, date: \.date)
         ) { group in

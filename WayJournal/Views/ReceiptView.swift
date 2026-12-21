@@ -27,8 +27,7 @@ struct ReceiptView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      controls
+    ZStack {
       ScrollView {
         TicketPaper(ticket: ticket, stamped: stamped, includeNote: includeNote)
           .frame(maxWidth: 370)
@@ -46,8 +45,10 @@ struct ReceiptView: View {
           .padding(.vertical, 18)
           .frame(maxWidth: .infinity)
       }
+      .safeAreaPadding(.top, 54)
+      .safeAreaPadding(.bottom, 88)
       .scrollIndicators(.hidden)
-      .scrollBounceBehavior(.basedOnSize)
+      .scrollBounceBehavior(.always, axes: .vertical)
       .defaultScrollAnchor(.center, for: .alignment)
       .onScrollGeometryChange(for: Bool.self) { geo in
         geo.contentOffset.y + geo.contentInsets.top <= 1
@@ -56,7 +57,7 @@ struct ReceiptView: View {
       }
       .simultaneousGesture(tearGesture)
       .scrollClipDisabled()
-      .zIndex(-1)
+      controls.frame(maxHeight: .infinity, alignment: .top)
       VStack(spacing: 8) {
         Button {
           Task { await savePicture() }
@@ -72,6 +73,7 @@ struct ReceiptView: View {
           .accessibilityHidden(true)
       }
       .padding(.bottom, 8)
+      .frame(maxHeight: .infinity, alignment: .bottom)
     }
     .background {
       RoadArtwork(scene: ticket.scene)
