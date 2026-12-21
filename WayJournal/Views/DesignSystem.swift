@@ -457,13 +457,17 @@ struct VehicleSignature: View {
   let name: String
   let size: CGFloat
   var body: some View {
-    name.reduce(Text("")) { text, character in
-      let latin = character.isASCII
-      let glyph = Text(String(character)).font(.custom(
-        latin ? "Baskerville-Italic" : "Songti SC", size: latin ? size : size * 0.84))
-      return Text("\(text)\(glyph)")
-    }
-    .lineLimit(2).minimumScaleFactor(0.56)
-    .accessibilityLabel(name)
+    let latin = name.unicodeScalars.allSatisfy { $0.isASCII }
+    Text(verbatim: name)
+      .font(latin
+        ? .custom("Baskerville-SemiBoldItalic", size: size, relativeTo: .title)
+        : .system(size: size * 0.88, weight: .medium, design: .serif))
+      .tracking(latin ? 0.15 : 0.6)
+      .multilineTextAlignment(.center)
+      .lineLimit(2)
+      .minimumScaleFactor(0.58)
+      .allowsTightening(true)
+      .padding(.horizontal, 2)
+      .accessibilityLabel(name)
   }
 }

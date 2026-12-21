@@ -142,7 +142,7 @@ struct TicketPaper: View {
   }
 }
 
-private struct PaperStock: View {
+struct PaperStock: View {
   var body: some View {
     LinearGradient(colors: [
       Color(red: 0.94, green: 0.885, blue: 0.77),

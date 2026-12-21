@@ -619,6 +619,13 @@ import UIKit
   let book = TicketBook(data: WayJournalData(settings: settings(), trips: records, fuelRecords: []))
   for ticket in [book.trips.first, book.months.first, book.years.first] {
     let receipt = try #require(ticket)
+    var sample = receipt
+    sample.vehicleName = "青山 Audi A4L · 2026"
+    sample.last.note = "纪念这一程"
+    let exported = try #require(ReceiptExport.image(sample, includeNote: true))
+    #expect(exported.cgImage?.width == 1194)
+    #expect(exported.pngData() != nil)
+    #expect(Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil)
     let paper = TicketPaper(ticket: receipt, stamped: true, includeNote: false)
       .frame(width: 354)
     let renderer = ImageRenderer(content: paper)

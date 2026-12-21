@@ -55,6 +55,7 @@ struct ReceiptView: View {
         atTop = value
       }
       .simultaneousGesture(tearGesture)
+      .scrollClipDisabled()
       .zIndex(-1)
       VStack(spacing: 8) {
         Button {
@@ -168,6 +169,42 @@ struct ReceiptView: View {
   }
 
   private func render() -> UIImage? {
+    guard let image = ReceiptExport.image(ticket, includeNote: includeNote) else {
+      problem = "图片生成失败，请稍后重试。"
+      return nil
+    }
+    return image
+  }
+
+  private func savePicture() async {
+    guard !saving else { return }
+    saving = true
+    defer { saving = false }
+    guard Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") != nil else {
+      problem = "当前安装包缺少相册权限说明，请通过分享按钮存入文件。"
+      return
+    }
+    let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard access == .authorized || access == .limited else {
+      problem = "请在系统设置中允许添加照片，或使用右上角分享按钮存入文件。"
+      return
+    }
+    guard let bytes = render()?.pngData() else {
+      problem = "无法生成图片，请稍后重试。"
+      return
+    }
+    do {
+      try await ReceiptExport.write(bytes)
+      saved = true
+    } catch {
+      problem = error.localizedDescription
+    }
+  }
+}
+
+enum ReceiptExport {
+  @MainActor
+  static func image(_ ticket: TravelReceipt, includeNote: Bool) -> UIImage? {
     let paper = TicketPaper(ticket: ticket, stamped: true, includeNote: includeNote)
       .environment(\.dynamicTypeSize, .large)
       .environment(\.locale, Locale(identifier: "zh_CN"))
@@ -176,30 +213,16 @@ struct ReceiptView: View {
       .background(Color(red: 0.08, green: 0.22, blue: 0.20))
     let renderer = ImageRenderer(content: paper)
     renderer.scale = 3
-    guard let image = renderer.uiImage else {
-      problem = "图片生成失败，请稍后重试。"
-      return nil
-    }
-    return image
+    return renderer.uiImage
   }
 
-  private func savePicture() async {
-    guard !saving, let bytes = render()?.pngData() else { return }
-    saving = true
-    defer { saving = false }
-    let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-    guard access == .authorized || access == .limited else {
-      problem = "请在系统设置中允许添加照片，或使用右上角分享按钮存入文件。"
-      return
+  // PhotoKit runs the change block on its own queue. Never inherit the
+  // SwiftUI view's main actor or capture the view inside that block.
+  nonisolated static func write(_ bytes: Data) async throws {
+    let changes: @Sendable () -> Void = {
+      PHAssetCreationRequest.forAsset().addResource(with: .photo, data: bytes, options: nil)
     }
-    do {
-      try await PHPhotoLibrary.shared().performChanges {
-        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: bytes, options: nil)
-      }
-      saved = true
-    } catch {
-      problem = error.localizedDescription
-    }
+    try await PHPhotoLibrary.shared().performChanges(changes)
   }
 }
 
