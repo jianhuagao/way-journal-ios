@@ -92,7 +92,7 @@ struct TravelReceipt: Identifiable, Sendable {
   let scene: RoadScene
   let stamp: Stamp
   let stats: TripStats
-  let last: TripRecord
+  var last: TripRecord
   let highlights: [(String, String)]
 
   var title: String {
