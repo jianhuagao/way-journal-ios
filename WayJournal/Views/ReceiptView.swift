@@ -38,9 +38,9 @@ struct ReceiptView: View {
           }
           .shadow(color: .black.opacity(0.17), radius: 2, y: 2)
           .shadow(color: .black.opacity(0.23), radius: 15, x: 3, y: 11)
+          .compositingGroup()
           .rotationEffect(.degrees(reduceMotion ? 0 : Double(drag) / 40), anchor: .topLeading)
           .offset(y: reduceMotion ? 0 : drag)
-          .opacity(torn ? 0 : 1)
           .padding(.horizontal, 24)
           .padding(.vertical, 18)
           .frame(maxWidth: .infinity)
@@ -80,8 +80,12 @@ struct ReceiptView: View {
         .scaleEffect(1.15).blur(radius: 22)
         .overlay(LinearGradient(colors: [.clear, .black.opacity(0.45)],
                                 startPoint: .center, endPoint: .bottom))
+        .clipped()
         .ignoresSafeArea()
     }
+    .opacity(torn ? 0 : 1)
+    .allowsHitTesting(!torn)
+    .presentationBackground(.clear)
     .task { await presentTicket() }
     .onDisappear { playing?.stop() }
     .sensoryFeedback(.impact(weight: .medium), trigger: torn)
@@ -131,17 +135,20 @@ struct ReceiptView: View {
         drag = min(max(0, value.translation.height * 0.72), 145)
       }
       .onEnded { _ in
-        guard drag > 72, !saving, !torn else {
+        guard !torn else { return }
+        guard drag > 72, !saving else {
           withAnimation(.snappy) { drag = 0 }
           return
         }
-        withAnimation(.easeIn(duration: 0.22)) {
+        // Fade the backdrop in place. A second modal slide would carry
+        // the blurred artwork across the tab bar after the paper is gone.
+        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.26), completionCriteria: .removed) {
           torn = true
           drag = 340
-        }
-        Task {
-          try? await Task.sleep(for: .milliseconds(230))
-          dismiss()
+        } completion: {
+          var transaction = Transaction()
+          transaction.disablesAnimations = true
+          withTransaction(transaction) { dismiss() }
         }
       }
   }

@@ -112,7 +112,9 @@ struct ContentView: View {
 
 private struct ClearJournalTabs: View {
   @Binding var selected: AppTab
-  @Namespace private var lens
+  @Environment(\.layoutDirection) private var direction
+  @GestureState private var touching = false
+  @State private var hovering = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private func item(_ tab: AppTab) -> (String, String) {
@@ -125,6 +127,34 @@ private struct ClearJournalTabs: View {
     }
   }
 
+  private var lifted: Bool { !reduceMotion && (touching || hovering) }
+
+  // One moving lens below all five labels keeps glass from obscuring
+  // neighboring icons, even when jumping across several tabs.
+  private var selectionLens: some View {
+    GeometryReader { proxy in
+      let tabs = AppTab.allCases
+      let width = proxy.size.width / CGFloat(tabs.count)
+      let index = tabs.firstIndex(of: selected) ?? 0
+      let slot = direction == .rightToLeft ? tabs.count - 1 - index : index
+      let cream = Color(red: 1, green: 0.96, blue: 0.86)
+      Capsule()
+        .fill(cream.opacity(0.64))
+        .glassEffect(.regular.tint(cream.opacity(0.35)), in: .capsule)
+        .overlay { Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1) }
+        .frame(width: width, height: proxy.size.height)
+        .phaseAnimator([false, true], trigger: selected) { lens, pulse in
+          lens.scaleEffect(reduceMotion ? 1 : (pulse ? 1.12 : 1.035))
+        } animation: { pulse in
+          pulse ? .easeOut(duration: 0.12) : .spring(duration: 0.34, bounce: 0.32)
+        }
+        .position(x: width * (CGFloat(slot) + 0.5), y: proxy.size.height / 2)
+        .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.18), value: selected)
+    }
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+
   var body: some View {
     HStack(spacing: 0) {
       ForEach(AppTab.allCases, id: \.self) { tab in
@@ -135,27 +165,21 @@ private struct ClearJournalTabs: View {
         } label: {
           VStack(spacing: 3) {
             Image(systemName: label.1)
-              .scaleEffect(active && !reduceMotion ? 1.10 : 1)
               .symbolVariant(active ? .fill : SymbolVariants.none)
               .font(.system(size: 20, weight: .medium))
             Text(label.0).font(.caption2.weight(.semibold))
           }
           .foregroundStyle(active ? Color.journalInk : Color.white)
+          .scaleEffect(active && !reduceMotion ? 1.09 : 1)
+          .animation(reduceMotion ? nil : .spring(duration: 0.36, bounce: 0.32), value: active)
           .frame(maxWidth: .infinity, minHeight: 50)
-          .background {
-            if active {
-              Capsule()
-                .fill(Color(red: 1, green: 0.96, blue: 0.86))
-                .matchedGeometryEffect(id: "selection", in: lens)
-                .allowsHitTesting(false)
-            }
-          }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
       }
     }
+    .background { selectionLens }
     .padding(5)
     .sensoryFeedback(.selection, trigger: selected)
     .background {
@@ -163,6 +187,12 @@ private struct ClearJournalTabs: View {
         .glassEffect(.clear.tint(.black.opacity(selected == .dashboard ? 0.32 : 0.55)), in: .capsule)
         .allowsHitTesting(false)
     }
-    .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.20), value: selected)
+    .scaleEffect(x: lifted ? 1.025 : 1, y: lifted ? 1.08 : 1)
+    .animation(.spring(duration: lifted ? 0.19 : 0.4, bounce: lifted ? 0.16 : 0.35), value: lifted)
+    .onHover { hovering = $0 }
+    .simultaneousGesture(
+      DragGesture(minimumDistance: 0)
+        .updating($touching) { _, pressed, _ in pressed = true }
+    )
   }
 }
