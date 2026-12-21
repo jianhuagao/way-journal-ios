@@ -9,6 +9,8 @@ struct SettingsView: View {
   @Environment(SyncStore.self) private var sync
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  @State private var section = 0
+  @AppStorage("clearTabBar") private var clearTabBar = true
   @AppStorage("journalCover") private var cover = "auto"
   @AppStorage("printTickets") private var autoPrint = true
   @AppStorage("printerSound") private var sound = true
@@ -34,12 +36,24 @@ struct SettingsView: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: Design.cardSpacing) {
-          vehiclesCard
-          appearanceCard
-          currentVehicleCard
-          syncCard
-          dataCard
-          aboutCard
+          JournalCover(scene: RoadScene(rawValue: cover) ?? .cover(at: Date()),
+                       title: data.settings.carName, chapter: "手册设置",
+                       detail: "油箱 " + Format.fuel(data.settings.tankCapacity) + "  ·  " + String(journal.store.vehicles.count) + " 辆车")
+          Picker("设置分类", selection: $section) {
+            Text("外观").tag(0)
+            Text("车辆").tag(1)
+            Text("同步与数据").tag(2)
+          }.pickerStyle(.segmented)
+          switch section {
+          case 0: appearanceCard
+          case 1:
+            vehiclesCard
+            currentVehicleCard
+          default:
+            syncCard
+            dataCard
+            aboutCard
+          }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -48,6 +62,8 @@ struct SettingsView: View {
       }
       .journalBackground()
       .navigationTitle("设置")
+      .navigationBarTitleDisplayMode(.inline)
+      .scrollDismissesKeyboard(.interactively)
       .onAppear {
         carNameText = data.settings.carName
         refreshShareFile()
@@ -128,14 +144,32 @@ struct SettingsView: View {
 
   private var appearanceCard: some View {
     VStack(alignment: .leading, spacing: 14) {
-      SectionTitle(title: "外观", systemImage: "photo")
+      SectionTitle(title: "手册与小票", systemImage: "book")
+      Toggle("通透底栏", isOn: $clearTabBar)
+      Text("竖屏 iPhone 上使用清透玻璃。开启降低透明度或使用辅助大字时跟随系统。")
+        .font(.caption).foregroundStyle(.secondary)
+      Divider()
       Toggle("保存行程后出示小票", isOn: $autoPrint)
       Toggle("出单音效", isOn: $sound).disabled(!autoPrint)
+      Divider()
+      SectionTitle(title: "首页封面", systemImage: "photo")
       if !background.hasImage {
-        Picker("首页插画", selection: $cover) {
-          Text("随时段和季节变化").tag("auto")
+        Toggle("随时段和季节变化", isOn: Binding(
+          get: { cover == "auto" },
+          set: { cover = $0 ? "auto" : RoadScene.cover(at: Date()).rawValue }))
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 114), spacing: 10)], spacing: 12) {
           ForEach(RoadScene.allCases, id: \.rawValue) { scene in
-            Text(scene.title).tag(scene.rawValue)
+            Button { cover = scene.rawValue } label: {
+              VStack(spacing: 6) {
+                SceneStrip(scene: scene).frame(height: 88)
+                  .clipShape(RoundedRectangle(cornerRadius: 12))
+                HStack(spacing: 3) {
+                  if scene.rawValue == cover { Image(systemName: "checkmark.circle.fill") }
+                  Text(scene.title)
+                }.font(.footnote)
+              }
+            }.buttonStyle(.plain)
+              .accessibilityAddTraits(cover == scene.rawValue ? .isSelected : [])
           }
         }
       }
@@ -218,8 +252,7 @@ struct SettingsView: View {
         }
       }
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   // MARK: Vehicles
@@ -263,8 +296,7 @@ struct SettingsView: View {
           .foregroundStyle(.secondary)
       }
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private func vehicleRow(_ vehicle: WayJournalData) -> some View {
@@ -398,8 +430,7 @@ struct SettingsView: View {
         }
       }
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   // MARK: iCloud sync
@@ -447,8 +478,7 @@ struct SettingsView: View {
         }
       }
     }
-    .padding(20)
-    .cardSurface()
+    .page()
     .sheet(item: $syncRequest, onDismiss: {
       guard let url = pickedURL else { return }
       pickedURL = nil
@@ -529,8 +559,7 @@ struct SettingsView: View {
         WarningBanner(message: saveError, isError: true)
       }
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private var aboutCard: some View {
@@ -548,8 +577,7 @@ struct SettingsView: View {
       StatRow(
         title: "当前车辆加油", value: "\(data.fuelRecords.count) 条")
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   // MARK: Helpers

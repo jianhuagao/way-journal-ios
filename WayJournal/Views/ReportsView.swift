@@ -154,30 +154,6 @@ struct ReportsView: View {
   }
 }
 
-/// Anchors a scaled-to-fill header image at 75% of its height, so the
-/// crop keeps the lower part of the artwork in view.
-private struct FocalThreeQuartersAlignment: AlignmentID {
-  static func defaultValue(in context: ViewDimensions) -> CGFloat {
-    context.height * 0.75
-  }
-}
-
-private extension VerticalAlignment {
-  static let focalThreeQuarters = VerticalAlignment(FocalThreeQuartersAlignment.self)
-}
-
-private extension View {
-  func page() -> some View {
-    self.padding(20)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .foregroundStyle(Color.journalInk)
-      .background(PaperStock())
-      .clipShape(TornPaper())
-      .shadow(color: .black.opacity(0.09), radius: 5, y: 3)
-      .environment(\.colorScheme, .light)
-  }
-}
-
 private struct JournalPlot: View {
   private struct Sample: Identifiable {
     let id: Int

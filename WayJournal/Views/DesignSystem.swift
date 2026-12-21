@@ -324,7 +324,7 @@ struct JournalField: View {
       HStack(spacing: 8) {
         TextField(placeholder, text: $text)
           .keyboardType(keyboard)
-          .font(.body.monospacedDigit())
+          .font(.system(keyboard == .decimalPad ? .title3 : .body, design: .serif).monospacedDigit())
           .focused($isFocused)
           .submitLabel(.done)
           .accessibilityLabel(label)
@@ -441,6 +441,7 @@ struct RoadArtwork: View {
         .scaledToFill()
         .frame(width: proxy.size.width, height: proxy.size.height)
         .clipped()
+        .allowsHitTesting(false)
         .overlay {
           if wide {
             let sky = scene == .moon ? Color.black : Color(red: 1, green: 0.96, blue: 0.85)
@@ -469,5 +470,66 @@ struct VehicleSignature: View {
       .allowsTightening(true)
       .padding(.horizontal, 2)
       .accessibilityLabel(name)
+  }
+}
+
+/// Anchors a scaled-to-fill header image at 75% of its height, so the
+/// crop keeps the lower part of the artwork in view.
+private struct FocalThreeQuartersAlignment: AlignmentID {
+  static func defaultValue(in context: ViewDimensions) -> CGFloat {
+    context.height * 0.75
+  }
+}
+
+extension VerticalAlignment {
+  static let focalThreeQuarters = VerticalAlignment(FocalThreeQuartersAlignment.self)
+}
+
+extension View {
+  func page() -> some View {
+    self.padding(20)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .foregroundStyle(Color.journalInk)
+      .background(PaperStock())
+      .clipShape(TornPaper())
+      .shadow(color: .black.opacity(0.09), radius: 5, y: 3)
+      .environment(\.colorScheme, .light)
+  }
+}
+
+struct SceneStrip: View {
+  let scene: RoadScene
+
+  var body: some View {
+    GeometryReader { geo in
+      Image(scene.rawValue).resizable().scaledToFill()
+        .frame(width: geo.size.width, height: geo.size.height,
+               alignment: Alignment(horizontal: .center, vertical: .focalThreeQuarters))
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+  }
+}
+
+struct JournalCover: View {
+  let scene: RoadScene
+  let title: String
+  let chapter: String
+  let detail: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("WAY JOURNAL    /    " + chapter).font(.caption.monospaced().bold())
+      VehicleSignature(name: title, size: 33)
+      Text(detail).font(.footnote.monospacedDigit())
+    }
+    .padding(20)
+    .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
+    .foregroundStyle(.white)
+    .background {
+      SceneStrip(scene: scene)
+        .overlay(LinearGradient(colors: [.black.opacity(0.78), .black.opacity(0.12)],
+                                startPoint: .leading, endPoint: .trailing))
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 22))
   }
 }

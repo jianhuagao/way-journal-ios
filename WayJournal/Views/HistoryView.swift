@@ -127,7 +127,16 @@ struct HistoryView: View {
         }
       }
       .journalBackground()
-      .toolbar(.hidden, for: .navigationBar)
+      .navigationTitle("行程手册")
+      .navigationBarTitleDisplayMode(.large)
+      .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic),
+                  prompt: "搜索日期、备注或加油站")
+      .onChange(of: searchText) { _, _ in folded.removeAll() }
+      .onChange(of: journal.store.activeVehicleID) { _, _ in
+        searchText = ""
+        selectedMonth = nil
+        folded.removeAll()
+      }
       .sheet(isPresented: $showAlbum) { ReceiptAlbum() }
       .fullScreenCover(item: $receipt) { ReceiptView(ticket: $0) }
       .alert(
@@ -183,8 +192,7 @@ struct HistoryView: View {
   private var journalHeader: some View {
     VStack(spacing: 12) {
       HStack {
-        Text("行程手册").font(.system(.title2, design: .serif, weight: .semibold))
-          .backgroundText().accessibilityAddTraits(.isHeader)
+        monthMenu
         Spacer()
         Button("票夹", systemImage: "ticket") { showAlbum = true }
         Button {
@@ -198,8 +206,7 @@ struct HistoryView: View {
           Text(option.label).tag(option)
         }
       }.pickerStyle(.segmented)
-      filterBar
-    }.padding(.top, 8)
+    }.padding(.top, 8).zIndex(1)
   }
 
   private enum Entry: Identifiable {
@@ -286,10 +293,11 @@ struct HistoryView: View {
     .foregroundStyle(Color.white)
     .padding(21).frame(maxWidth: .infinity, minHeight: 192, alignment: .leading)
     .background {
-      Image(volume.scene.rawValue).resizable().scaledToFill()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      SceneStrip(scene: volume.scene)
         .overlay(LinearGradient(colors: [.black.opacity(0.76), .clear], startPoint: .leading, endPoint: .trailing))
+        .allowsHitTesting(false)
     }
+    .contentShape(RoundedRectangle(cornerRadius: 21))
     .clipShape(RoundedRectangle(cornerRadius: 21))
     .multilineTextAlignment(.leading)
   }
@@ -321,7 +329,7 @@ struct HistoryView: View {
     return Button { receipt = ticket } label: {
       HStack(spacing: 12) {
         Image(ticket.scene.rawValue).resizable().scaledToFill()
-          .frame(width: 62, height: 86, alignment: .bottom).clipped()
+          .frame(width: 62, height: 86, alignment: .bottom).clipped().allowsHitTesting(false)
         VStack(alignment: .leading, spacing: 6) {
           Text(Format.dateTime(isoString: trip.date)).font(.caption.monospacedDigit())
           Text(Format.kilometers(trip.distance) + " · " + Format.money(trip.cost))
@@ -340,6 +348,7 @@ struct HistoryView: View {
       .padding(12).multilineTextAlignment(.leading)
       .foregroundStyle(Color.journalInk)
       .background(Color(red: 1, green: 0.976, blue: 0.90))
+      .contentShape(Rectangle())
       .clipShape(TornPaper())
       .shadow(color: .black.opacity(0.09), radius: 3, y: 3)
     }.buttonStyle(PressableButtonStyle())
@@ -366,56 +375,17 @@ struct HistoryView: View {
       }
   }
 
-  private var filterBar: some View {
-    HStack(spacing: 10) {
-      HStack(spacing: 6) {
-        Image(systemName: "magnifyingglass")
-          .foregroundStyle(.secondary)
-          .accessibilityHidden(true)
-        TextField(
-          segment == .trips ? "搜索备注或日期" : "搜索加油站、备注或日期",
-          text: $searchText
-        )
-        .textFieldStyle(.plain)
-        .autocorrectionDisabled()
-        if !searchText.isEmpty {
-          Button {
-            searchText = ""
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .foregroundStyle(.secondary)
-          }
-          .accessibilityLabel("清除搜索")
-        }
+  private var monthMenu: some View {
+    Menu {
+      Button("全部月份") { selectedMonth = nil }
+      ForEach(availableMonths, id: \.self) { month in
+        Button(monthLabel(month)) { selectedMonth = month }
       }
-      .padding(.horizontal, 12)
-      .frame(height: 40)
-      .background(
-        .thinMaterial,
-        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-      Menu {
-        Button("全部月份") { selectedMonth = nil }
-        ForEach(availableMonths, id: \.self) { month in
-          Button(monthLabel(month)) { selectedMonth = month }
-        }
-      } label: {
-        HStack(spacing: 4) {
-          Text(selectedMonth.map(monthLabel) ?? "全部月份")
-            .lineLimit(1)
-          Image(systemName: "chevron.up.chevron.down")
-            .font(.caption2)
-        }
-        .font(.subheadline)
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(
-          .thinMaterial,
-          in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      }
-      .accessibilityLabel(
-        "月份筛选，当前\(selectedMonth.map(monthLabel) ?? "全部月份")")
-    }
+    } label: {
+      Label(selectedMonth.map(monthLabel) ?? "全部月份", systemImage: "calendar")
+        .lineLimit(1)
+    }.accessibilityLabel("月份筛选")
+      .accessibilityValue(selectedMonth.map(monthLabel) ?? "全部月份")
   }
 
   private var noResultsView: some View {
@@ -1026,8 +996,7 @@ struct FuelRecordEditor: View {
             )
             .focused($focusedField, equals: "note")
           }
-          .padding(20)
-          .cardSurface()
+          .page()
 
           if let errorMessage {
             WarningBanner(message: errorMessage, isError: true)

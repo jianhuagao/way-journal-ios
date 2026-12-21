@@ -70,17 +70,22 @@ struct DashboardView: View {
       NavigationStack {
         ScrollView {
           VStack(spacing: Design.cardSpacing) {
+            JournalCover(scene: RoadScene(rawValue: cover) ?? .cover(at: Date()),
+                         title: data.settings.carName, chapter: "续航手记",
+                         detail: "总里程  " + Format.kilometers(figures.currentOdometer))
             heroCard(figures)
-            insightCard(figures)
-            monthSummaryCard(figures)
-            latestTripCard(figures)
-            if figures.latestDrivingTrip != nil { heatmapCard }
-            latestFuelCard
+            if figures.lowRangeAlert || figures.hasConsumptionAlert { insightCard(figures) }
+            if figures.latestDrivingTrip != nil {
+              latestTripCard(figures)
+              monthSummaryCard(figures)
+              heatmapCard
+            }
+            if latestFuel != nil { latestFuelCard }
           }
           .padding()
         }
         .journalBackground()
-        .navigationTitle(data.settings.carName)
+        .navigationTitle("续航详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .confirmationAction) {
@@ -203,143 +208,63 @@ struct DashboardView: View {
   }
 
   private func heroCard(_ figures: DashboardFigures) -> some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(alignment: .top, spacing: 12) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(data.settings.carName)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-          Text(
-            figures.estimatedRange > 0
-              ? "\(Int(figures.estimatedRange.rounded())) km"
-              : "--"
-          )
-          .font(
-            .system(size: 44, weight: .semibold, design: .rounded)
-              .monospacedDigit()
-          )
-          .contentTransition(
-            .numericText(value: figures.estimatedRange)
-          )
-          .lineLimit(1)
-          .minimumScaleFactor(0.6)
-          Text("预计可行驶里程")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-          Text(
-            "基于剩余 \(Format.fuel(figures.currentFuelRemaining)) 和\(figures.rangeConsumptionBasis)\(figures.rangeConsumption > 0 ? " \(Format.fuelConsumption(figures.rangeConsumption))" : "")估算"
-          )
-          .font(.caption)
-          .foregroundStyle(.tertiary)
+    let known = !data.trips.isEmpty || !data.fuelRecords.isEmpty
+    let hasRate = figures.rangeConsumption > 0
+    let status = figures.lowRangeAlert ? "建议加油" : figures.rangeConfidence
+    return VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        SectionTitle(title: "预计续航", systemImage: "road.lanes")
+        Spacer()
+        StatusPill(label: known ? status : "尚未建档", tint: figures.lowRangeAlert ? .orange : .journalInk)
+      }
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        Text(hasRate ? String(format: "%.0f", figures.estimatedRange) : "—")
+          .font(.custom("Baskerville-Italic", size: 60, relativeTo: .largeTitle))
+        Text("km").font(.custom("Baskerville-Italic", size: 23))
+      }.lineLimit(1).minimumScaleFactor(0.55)
+      if known {
+        StatRow(title: "油箱余量 · \(figures.fuelPercent)%", value: Format.fuel(figures.currentFuelRemaining))
+        ProgressView(value: figures.fuelProgress)
+          .tint(figures.lowRangeAlert ? .orange : .journalInk)
+        if hasRate {
+          StatRow(title: figures.rangeConsumptionBasis, value: Format.fuelConsumption(figures.rangeConsumption))
+          Text("按最近行驶的总耗油量与总里程估算，未扣除备用油量。")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text("记录有里程和耗油量的行程后，即可估算续航。").font(.footnote)
         }
-        Spacer(minLength: 8)
-        StatusPill(
-          label: figures.lowRangeAlert
-            ? "建议加油"
-            : latestTrip != nil
-              ? figures.rangeConfidence : "尚未建档",
-          tint: figures.lowRangeAlert ? .orange : .accentColor)
-      }
-
-      VStack(spacing: 7) {
-        HStack {
-          Text("油箱剩余")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-          Spacer()
-          Text(
-            "\(figures.fuelPercent)% · \(figures.tankAveragePrice > 0 ? Format.money(figures.tankAveragePrice) : "--")"
-          )
-          .font(.subheadline.monospacedDigit())
-          .foregroundStyle(.secondary)
-          .contentTransition(.numericText())
+        Divider()
+        StatRow(title: "距离加满", value: Format.fuel(max(0, data.settings.tankCapacity - figures.currentFuelRemaining)))
+        StatRow(title: "预计加满费用", value: figures.tankAveragePrice > 0 || latestFuel != nil
+                ? Format.money(figures.estimatedRefillCost) : "—")
+        if let latestFuel {
+          StatRow(title: "最近购油单价", value: Format.fuelPrice(latestFuel.pricePerLiter))
         }
-        SegmentedFuelBar(progress: figures.fuelProgress)
+        if figures.tankAveragePrice > 0 {
+          StatRow(title: "余油均价", value: Format.fuelPrice(figures.tankAveragePrice))
+          if hasRate {
+            StatRow(title: "按余油均价跑 100 km", value: Format.money(figures.rangeConsumption * figures.tankAveragePrice))
+          }
+        }
+      } else {
+        Text("请先在「记录」里填写初始里程和油量。")
       }
-
-      LazyVGrid(
-        columns: [
-          GridItem(.adaptive(minimum: 140), spacing: 12)
-        ],
-        spacing: 12
-      ) {
-        MetricView(
-          title: "总里程",
-          value: figures.currentOdometer > 0
-            ? Format.kilometers(figures.currentOdometer) : "--")
-        MetricView(
-          title: "剩余油量",
-          value: Format.fuel(figures.currentFuelRemaining))
-        MetricView(
-          title: "预计加满",
-          value: figures.tankAveragePrice > 0
-            ? Format.money(figures.estimatedRefillCost) : "--")
-        MetricView(
-          title: "按余油价估算百公里",
-          value: figures.rangeConsumption > 0 && figures.tankAveragePrice > 0
-            ? Format.money(figures.rangeConsumption * figures.tankAveragePrice) : "--")
-      }
-
-      Text(
-        "上次记录：\(figures.latestDrivingTrip.map { "\(Format.relativeRecordTime(isoString: $0.date)) · 距前次 \(Format.kilometers($0.distance))" } ?? "暂无行驶记录")"
-      )
-      .font(.subheadline)
-      .foregroundStyle(.secondary)
-    }
-    .padding(20)
-    .glassEffect(
-      .regular,
-      in: RoundedRectangle(
-        cornerRadius: 28, style: .continuous)
-    )
-    .accessibilityElement(children: .contain)
+    }.page()
   }
 
   private func latestTripCard(_ figures: DashboardFigures) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        SectionTitle(title: "最近一次行驶", systemImage: "clock")
-        Spacer()
-        StatusPill(
-          label: Format.relativeRecordTime(
-            isoString: figures.latestDrivingTrip?.date))
-      }
+    VStack(alignment: .leading, spacing: 12) {
+      SectionTitle(title: "上一程", systemImage: "doc.text")
       if let trip = figures.latestDrivingTrip {
-        LazyVGrid(
-          columns: [
-            GridItem(.flexible(), spacing: 12),
-            GridItem(.flexible(), spacing: 12),
-          ],
-          spacing: 12
-        ) {
-          MetricView(
-            title: "行驶里程",
-            value: Format.kilometers(trip.distance))
-          MetricView(
-            title: "平均油耗",
-            value: Format.fuelConsumption(trip.fuelConsumption))
-          MetricView(
-            title: "本次耗油", value: Format.fuel(trip.fuelUsed))
-          MetricView(
-            title: "估算油费", value: Format.money(trip.cost))
-          MetricView(
-            title: "每公里成本",
-            value: Format.costPerKm(
-              trip.distance > 0
-                ? trip.cost / trip.distance : 0))
-          MetricView(
-            title: "记录时间",
-            value: Format.monthDay(isoString: trip.date))
-        }
-      } else {
-        Text("暂无行驶记录，完成初始数据后再记录一次行程即可。")
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+        Text(Format.dateTime(isoString: trip.date)).font(.caption.monospacedDigit())
+        StatRow(title: "行驶里程", value: Format.kilometers(trip.distance))
+        StatRow(title: "消耗燃油", value: Format.fuel(trip.fuelUsed))
+        StatRow(title: "平均油耗", value: Format.fuelConsumption(trip.fuelConsumption))
+        StatRow(title: "每公里成本", value: Format.costPerKm(trip.cost / trip.distance))
+        Divider()
+        StatRow(title: "估算油费", value: Format.money(trip.cost))
       }
-    }
-    .padding(20)
-    .cardSurface()
+    }.page()
   }
 
   private var heatmapCard: some View {
@@ -355,8 +280,7 @@ struct DashboardView: View {
       }
       DrivingHeatmap(trips: data.trips.filter { $0.distance > 0 })
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private func monthSummaryCard(_ figures: DashboardFigures) -> some View {
@@ -392,8 +316,7 @@ struct DashboardView: View {
           current: figures.monthStats.cost,
           previous: figures.previousMonthStats.cost))
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private var latestFuelCard: some View {
@@ -416,8 +339,7 @@ struct DashboardView: View {
           "\(Statistics.daysSince(isoString: $0.date)) 天"
         } ?? "--")
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private func insightCard(_ figures: DashboardFigures) -> some View {
@@ -439,8 +361,7 @@ struct DashboardView: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private func insightText(_ figures: DashboardFigures) -> String {

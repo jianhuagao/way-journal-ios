@@ -200,7 +200,10 @@ struct RecordView: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: Design.cardSpacing) {
-          preferenceSection
+          JournalCover(scene: .cover(at: date), title: data.settings.carName,
+                       chapter: isInitialRecord ? "建档" : "行程记录",
+                       detail: latestTrip.map { "上次里程  " + Format.kilometers($0.odometer) } ?? "从这里开始记录")
+
           stateSection
           if !isInitialRecord {
             refuelSection
@@ -233,7 +236,9 @@ struct RecordView: View {
         .animation(
           Design.spring(reduceMotion: reduceMotion), value: refueled)
       }
+      .scrollDismissesKeyboard(.interactively)
       .journalBackground()
+      .navigationBarTitleDisplayMode(.inline)
       .navigationTitle(
         isEditingBaseline
           ? "编辑初始基线"
@@ -294,21 +299,6 @@ struct RecordView: View {
   }
 
   // MARK: Sections
-
-  private var preferenceSection: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      SectionTitle(title: "录入偏好", systemImage: "gearshape")
-      Picker("油量录入方式", selection: preferenceBinding) {
-        ForEach(FuelInputPreference.allCases, id: \.self) { option in
-          Text(option.title).tag(option)
-        }
-      }
-      .pickerStyle(.segmented)
-      .accessibilityLabel("油量录入方式")
-    }
-    .padding(20)
-    .cardSurface()
-  }
 
   private var preferenceBinding: Binding<FuelInputPreference> {
     Binding(
@@ -375,6 +365,15 @@ struct RecordView: View {
         )
         .focused($focusedField, equals: "consumption")
       } else {
+        HStack {
+          Text("油量单位").font(.subheadline)
+          Spacer()
+          Picker("油量单位", selection: preferenceBinding) {
+            ForEach(FuelInputPreference.allCases, id: \.self) { option in
+              Text(option.title).tag(option)
+            }
+          }.pickerStyle(.menu)
+        }
         JournalField(
           label: preference.fieldTitle,
           text: $fuelRemainingText,
@@ -438,8 +437,7 @@ struct RecordView: View {
       )
       .focused($focusedField, equals: "note")
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private var entryModeBinding: Binding<FuelEntryMode> {
@@ -542,8 +540,7 @@ struct RecordView: View {
         }
       }
     }
-    .padding(20)
-    .cardSurface()
+    .page()
   }
 
   private var refueledBinding: Binding<Bool> {
@@ -561,22 +558,18 @@ struct RecordView: View {
   }
 
   private func previewCard(_ preview: TripCalculationResult) -> some View {
-    LazyVGrid(
-      columns: [GridItem(.adaptive(minimum: 140), spacing: 12)],
-      spacing: 12
-    ) {
-      MetricView(
-        title: "本次行驶",
-        value: Format.kilometers(preview.distance),
-        tint: .blue)
-      MetricView(
-        title: "预计油费", value: Format.money(preview.cost),
-        tint: .purple)
-      MetricView(
-        title: "本次耗油", value: Format.fuel(preview.fuelUsed),
-        tint: .green)
-    }
-    .accessibilityElement(children: .contain)
+    VStack(alignment: .leading, spacing: 12) {
+      SectionTitle(title: "行程小票预览", systemImage: "doc.text")
+      StatRow(title: "本次行驶", value: Format.kilometers(preview.distance))
+      StatRow(title: "消耗燃油", value: Format.fuel(preview.fuelUsed))
+      StatRow(title: "平均油耗", value: Format.fuelConsumption(preview.fuelConsumption))
+      Divider()
+      HStack(alignment: .firstTextBaseline) {
+        Text("预计油费")
+        Spacer()
+        Text(Format.money(preview.cost)).font(.custom("Baskerville-Bold", size: 32))
+      }
+    }.page()
   }
 
   private var saveButton: some View {
@@ -585,7 +578,7 @@ struct RecordView: View {
         save()
       } label: {
         Label(
-          editingTrip != nil ? "保存修改" : "保存",
+          editingTrip != nil ? "保存修改" : isInitialRecord ? "完成建档" : "保存行程",
           systemImage: "checkmark.circle.fill"
         )
         .font(.headline)
