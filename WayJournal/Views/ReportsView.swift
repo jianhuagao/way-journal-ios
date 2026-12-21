@@ -81,7 +81,8 @@ struct ReportsView: View {
       .background {
         GeometryReader { geo in
           Image(focus == .efficiency ? "Coast" : "Pass").resizable().scaledToFill()
-            .frame(width: geo.size.width, height: geo.size.height, alignment: UnitPoint(x: 0.5, y: 0.75))
+            .frame(width: geo.size.width, height: geo.size.height,
+                   alignment: Alignment(horizontal: .center, vertical: .focalThreeQuarters))
             .clipped()
             .overlay(LinearGradient(colors: [.black.opacity(0.76), .black.opacity(0.08)],
                                     startPoint: .leading, endPoint: .trailing))
@@ -151,6 +152,18 @@ struct ReportsView: View {
       StatRow(title: "累计购油（含建档前）", value: Format.money(spend + history)).page()
     }
   }
+}
+
+/// Anchors a scaled-to-fill header image at 75% of its height, so the
+/// crop keeps the lower part of the artwork in view.
+private struct FocalThreeQuartersAlignment: AlignmentID {
+  static func defaultValue(in context: ViewDimensions) -> CGFloat {
+    context.height * 0.75
+  }
+}
+
+private extension VerticalAlignment {
+  static let focalThreeQuarters = VerticalAlignment(FocalThreeQuartersAlignment.self)
 }
 
 private extension View {
