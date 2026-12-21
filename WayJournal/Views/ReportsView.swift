@@ -62,10 +62,17 @@ struct ReportsView: View {
     }
   }
 
+  private var reportScene: RoadScene {
+    let date = focus == .efficiency
+      ? orderedTrips.last(where: { $0.distance > 0 })?.date
+      : orderedFuelRecords.last?.date
+    return date.map { RoadScene.entry(for: $0) } ?? .cover(at: Date())
+  }
+
   private var controlsCard: some View {
     VStack(spacing: 14) {
       VStack(alignment: .leading, spacing: 8) {
-        Text("WAY JOURNAL    /    旅途账页").font(.caption.monospaced().bold())
+        Text("WAY JOURNAL    /    旅途账页").font(.caption.bold())
         VehicleSignature(name: data.settings.carName, size: 33)
         Spacer(minLength: 16)
         HStack {
@@ -81,14 +88,9 @@ struct ReportsView: View {
       .foregroundStyle(Color.white)
       .frame(maxWidth: .infinity, minHeight: 158, alignment: .leading)
       .background {
-        GeometryReader { geo in
-          Image(focus == .efficiency ? "Coast" : "Pass").resizable().scaledToFill()
-            .frame(width: geo.size.width, height: geo.size.height,
-                   alignment: Alignment(horizontal: .center, vertical: .focalThreeQuarters))
-            .clipped()
-            .overlay(LinearGradient(colors: [.black.opacity(0.76), .black.opacity(0.08)],
-                                    startPoint: .leading, endPoint: .trailing))
-        }
+        SceneStrip(scene: reportScene)
+          .overlay(LinearGradient(colors: [.black.opacity(0.76), .black.opacity(0.08)],
+                                  startPoint: .leading, endPoint: .trailing))
       }
       .clipShape(RoundedRectangle(cornerRadius: 22))
       Picker("分析焦点", selection: $focus) {
@@ -204,7 +206,7 @@ private struct JournalPlot: View {
       let point = samples[index]
       VStack(alignment: .leading, spacing: 11) {
         HStack {
-          Text(title).font(.system(.headline, design: .serif))
+          Text(title).font(.headline)
           Spacer()
           Text("共 \(samples.count) 笔").font(.caption)
         }

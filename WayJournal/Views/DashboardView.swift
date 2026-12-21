@@ -35,7 +35,7 @@ struct DashboardView: View {
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
               Spacer()
-              vehicleMenu
+              vehicleMenu(ink: ink)
             }
             Button {
               showDetails = true
@@ -50,7 +50,7 @@ struct DashboardView: View {
             lastReceipt(figures)
           }
           .padding(.horizontal, 22)
-          .padding(.top, 10)
+          .padding(.top, 16)
           .padding(.bottom, barClearance > 0 ? 0 : 12)
           .frame(maxWidth: 620, minHeight: proxy.size.height, alignment: .topLeading)
           .frame(maxWidth: .infinity)
@@ -108,7 +108,7 @@ struct DashboardView: View {
         Text("预计续航")
         Image(systemName: "chevron.right").font(.caption2.bold())
       }
-      .font(.system(.headline, design: .serif))
+      .font(.headline)
       HStack(alignment: .firstTextBaseline, spacing: 10) {
         Text(figures.rangeConsumption > 0 ? String(format: "%.0f", figures.estimatedRange) : "—")
           .font(.custom("Baskerville-Italic", fixedSize: compact ? 60 : 86))
@@ -167,7 +167,7 @@ struct DashboardView: View {
         }
         Image(systemName: "chevron.right").font(.caption.bold())
       }
-      .font(.system(.body, design: .serif))
+      .font(.body)
       .padding(.horizontal, 8)
       .frame(maxWidth: .infinity, minHeight: 42)
     }
@@ -178,7 +178,7 @@ struct DashboardView: View {
     .shadow(color: .black.opacity(0.16), radius: 9, y: 5)
   }
 
-  private var vehicleMenu: some View {
+  private func vehicleMenu(ink: Color) -> some View {
     Menu {
       Button("车辆详情", systemImage: "gauge.with.dots.needle.50percent") { showDetails = true }
       Button("行程票夹", systemImage: "ticket") { showAlbum = true }
@@ -203,9 +203,12 @@ struct DashboardView: View {
     } label: {
       Image(systemName: "car")
         .frame(width: 44, height: 44)
-        .glassEffect(.clear.interactive(), in: .circle)
-        .shadow(color: .black.opacity(0.12), radius: 5, y: 3)
+        .foregroundStyle(ink)
     }
+    .buttonStyle(.plain)
+    .tint(ink)
+    .glassEffect(.clear.interactive(), in: .circle)
+    .shadow(color: .black.opacity(0.12), radius: 5, y: 3)
     .accessibilityLabel("切换车辆，当前 \(data.settings.carName)")
   }
 
@@ -258,6 +261,9 @@ struct DashboardView: View {
     VStack(alignment: .leading, spacing: 12) {
       SectionTitle(title: "上一程", systemImage: "doc.text")
       if let trip = figures.latestDrivingTrip {
+        SceneStrip(scene: .entry(for: trip.date))
+          .frame(height: 96)
+          .clipShape(RoundedRectangle(cornerRadius: 8))
         Text(Format.dateTime(isoString: trip.date)).font(.caption.monospacedDigit())
         StatRow(title: "行驶里程", value: Format.kilometers(trip.distance))
         StatRow(title: "消耗燃油", value: Format.fuel(trip.fuelUsed))

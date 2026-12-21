@@ -15,7 +15,7 @@ struct TicketPaper: View {
     VStack(spacing: 10) {
       VStack(spacing: 3) {
         VehicleSignature(name: ticket.vehicleName, size: 35)
-        Text(ticket.title).tracking(5).font(.system(.subheadline, design: .serif))
+        Text(ticket.title).tracking(5).font(.subheadline)
       }
       rule
       engraving
@@ -46,13 +46,13 @@ struct TicketPaper: View {
       if includeNote && ticket.edition == .trip && !trip.note.isEmpty {
         rule
         Text(String(trip.note.prefix(240)) + (trip.note.count > 240 ? "…" : ""))
-          .font(.system(.footnote, design: .serif))
+          .font(.footnote)
           .lineLimit(8)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       rule
       HStack(alignment: .firstTextBaseline) {
-        Text("估算油费").font(.system(.headline, design: .serif))
+        Text("估算油费").font(.headline)
         Spacer(minLength: 4)
         Text(Format.money(stats.cost))
           .font(.custom("Baskerville-Bold", size: 34, relativeTo: .largeTitle))
@@ -64,7 +64,7 @@ struct TicketPaper: View {
         Text("NO. " + ticket.serial).font(.caption.monospaced()).tracking(2)
       }
     }
-    .font(.system(.subheadline, design: .monospaced).weight(.medium))
+    .font(.subheadline.weight(.medium).monospacedDigit())
     .foregroundStyle(ink)
     .padding(.horizontal, 21)
     .padding(.vertical, 25)
@@ -79,7 +79,7 @@ struct TicketPaper: View {
 
   private func row(_ title: String, _ value: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Text(title).fontDesign(.serif)
+      Text(title)
       Spacer(minLength: 0)
       Text(value).multilineTextAlignment(.trailing)
     }
@@ -103,9 +103,7 @@ struct TicketPaper: View {
           .frame(width: geo.size.width, height: geo.size.height)
           .clipped().blendMode(.multiply)
       } else {
-        Image(ticket.scene.rawValue).resizable()
-          .frame(width: geo.size.width, height: geo.size.height * 3.6)
-          .offset(y: -geo.size.height * 1.85)
+        SceneStrip(scene: ticket.scene)
           .saturation(0.68)
       }
     }
@@ -222,7 +220,7 @@ private struct Postmark: View {
   var body: some View {
     VStack(spacing: 2) {
       Image(systemName: symbol).font(.system(size: 19, weight: .medium))
-      Text(ticket.caption).font(.system(size: 8, weight: .bold, design: .serif))
+      Text(ticket.caption).font(.system(size: 8, weight: .bold))
     }
     .frame(width: 58, height: 58)
     .overlay(alignment: .trailing) {

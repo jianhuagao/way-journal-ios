@@ -835,7 +835,7 @@ private struct PasteImportSheet: View {
           .foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .leading)
         TextEditor(text: $text)
-          .font(.caption.monospaced())
+          .font(.caption.monospacedDigit())
           .padding(10)
           .background(
             .thinMaterial,
@@ -901,7 +901,7 @@ private struct SourceDataSheet: View {
     NavigationStack {
       ScrollView {
         Text(sourceText)
-          .font(.caption.monospaced())
+          .font(.caption.monospacedDigit())
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(16)

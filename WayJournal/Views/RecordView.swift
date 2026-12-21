@@ -201,7 +201,7 @@ struct RecordView: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: Design.cardSpacing) {
-          JournalCover(scene: .cover(at: date), title: data.settings.carName,
+          JournalCover(scene: .entry(at: date), title: data.settings.carName,
                        chapter: isInitialRecord ? "建档" : "行程记录",
                        detail: latestTrip.map { "上次里程  " + Format.kilometers($0.odometer) } ?? "从这里开始记录")
 

@@ -126,42 +126,43 @@ private struct ClearJournalTabs: View {
   }
 
   var body: some View {
-    GlassEffectContainer(spacing: 0) {
-      HStack(spacing: 0) {
-        ForEach(AppTab.allCases, id: \.self) { tab in
-          let active = tab == selected
-          let label = item(tab)
-          Button {
-            selected = tab
-          } label: {
-            VStack(spacing: 3) {
-              Image(systemName: label.1)
-                .scaleEffect(active && !reduceMotion ? 1.10 : 1)
-                .symbolVariant(active ? .fill : SymbolVariants.none)
-                .font(.system(size: 20, weight: .medium))
-              Text(label.0).font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(active ? Color.journalInk : Color.white)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background {
-              if active {
-                Color.clear
-                  .glassEffect(.regular.tint(Color(red: 1, green: 0.96, blue: 0.86).opacity(0.86)).interactive(), in: .capsule)
-                  .glassEffectID("selection", in: lens)
-                  .glassEffectTransition(.matchedGeometry)
-                  .allowsHitTesting(false)
-              }
-            }
-            .contentShape(Rectangle())
+    HStack(spacing: 0) {
+      ForEach(AppTab.allCases, id: \.self) { tab in
+        let active = tab == selected
+        let label = item(tab)
+        Button {
+          selected = tab
+        } label: {
+          VStack(spacing: 3) {
+            Image(systemName: label.1)
+              .scaleEffect(active && !reduceMotion ? 1.10 : 1)
+              .symbolVariant(active ? .fill : SymbolVariants.none)
+              .font(.system(size: 20, weight: .medium))
+            Text(label.0).font(.caption2.weight(.semibold))
           }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(active ? .isSelected : [])
+          .foregroundStyle(active ? Color.journalInk : Color.white)
+          .frame(maxWidth: .infinity, minHeight: 50)
+          .background {
+            if active {
+              Capsule()
+                .fill(Color(red: 1, green: 0.96, blue: 0.86))
+                .matchedGeometryEffect(id: "selection", in: lens)
+                .allowsHitTesting(false)
+            }
+          }
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
       }
-      .padding(5)
     }
+    .padding(5)
     .sensoryFeedback(.selection, trigger: selected)
-    .glassEffect(.clear.tint(.black.opacity(selected == .dashboard ? 0.32 : 0.55)).interactive(), in: .capsule)
+    .background {
+      Color.clear
+        .glassEffect(.clear.tint(.black.opacity(selected == .dashboard ? 0.32 : 0.55)), in: .capsule)
+        .allowsHitTesting(false)
+    }
     .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.20), value: selected)
   }
 }

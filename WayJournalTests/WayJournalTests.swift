@@ -563,7 +563,7 @@ private var gmtCalendar: Calendar {
   let book = TicketBook(data: data, calendar: gmtCalendar)
   #expect(book.trips.map(\.id) == [c.id, b.id, a.id])
   #expect(book.trips.map(\.serial) == ["0003", "0002", "0001"])
-  #expect(book.trips.map(\.scene) == [.moon, .dawn, .pass])
+  #expect(book.trips.map(\.scene) == [.moon, .dawn, .aurora])
   #expect(book.months.map(\.serial) == ["2026.02", "2026.01", "2025.12"])
   #expect(book.years.count == 2)
   let year = try #require(book.years.first)
@@ -594,6 +594,28 @@ private var gmtCalendar: Calendar {
   #expect(updated.months.isEmpty)
   data.trips = [initialTrip]
   #expect(TicketBook(data: data).trips.isEmpty)
+}
+
+@Test func seasonalPrintsFollowEntriesAndPeriods() {
+  let samples: [(String, RoadScene)] = [
+    ("01-08T10", .snow), ("03-08T11", .sakura), ("05-08T12", .bamboo),
+    ("07-08T09", .lavender), ("09-08T17", .dunes), ("12-15T20", .aurora)
+  ]
+  let records = samples.enumerated().map { index, sample in
+    datedDrive("2026-\(sample.0):15:00Z", km: index == 2 ? 250 : 120, liters: 10)
+  }
+  let data = WayJournalData(settings: settings(), trips: records, fuelRecords: [])
+  let book = TicketBook(data: data, calendar: gmtCalendar)
+  let prints = samples.reversed().map { $0.1 }
+  #expect(book.trips.map(\.scene) == prints)
+  #expect(book.months.map(\.scene) == prints)
+  #expect(book.years.first?.scene == .bamboo)
+  let quick = TicketBook(data: data, calendar: gmtCalendar, includePeriods: false)
+  #expect(quick.trips.map(\.scene) == prints)
+  for ticket in book.trips {
+    #expect(RoadScene.entry(for: ticket.last.date, calendar: gmtCalendar) == ticket.scene)
+  }
+  #expect(RoadScene.entry(for: "invalid") == .coast)
 }
 
 @Test func seasonalCovers() {

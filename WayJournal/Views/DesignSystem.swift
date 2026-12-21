@@ -161,7 +161,7 @@ struct SectionTitle: View {
 
   var body: some View {
     Label(title, systemImage: systemImage)
-      .font(.system(.headline, design: .serif))
+      .font(.headline)
       .accessibilityAddTraits(.isHeader)
   }
 }
@@ -324,7 +324,7 @@ struct JournalField: View {
       HStack(spacing: 8) {
         TextField(placeholder, text: $text)
           .keyboardType(keyboard)
-          .font(.system(keyboard == .decimalPad ? .title3 : .body, design: .serif).monospacedDigit())
+          .font(.system(keyboard == .decimalPad ? .title3 : .body).monospacedDigit())
           .focused($isFocused)
           .submitLabel(.done)
           .accessibilityLabel(label)
@@ -462,7 +462,7 @@ struct VehicleSignature: View {
     Text(verbatim: name)
       .font(latin
         ? .custom("Baskerville-SemiBoldItalic", size: size, relativeTo: .title)
-        : .system(size: size * 0.88, weight: .medium, design: .serif))
+        : .system(size: size * 0.88, weight: .medium))
       .tracking(latin ? 0.15 : 0.6)
       .multilineTextAlignment(.center)
       .lineLimit(2)
@@ -518,7 +518,7 @@ struct JournalCover: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("WAY JOURNAL    /    " + chapter).font(.caption.monospaced().bold())
+      Text("WAY JOURNAL    /    " + chapter).font(.caption.bold())
       VehicleSignature(name: title, size: 33)
       Text(detail).font(.footnote.monospacedDigit())
     }

@@ -51,9 +51,8 @@ struct ReceiptAlbum: View {
 
   private func stub(_ ticket: TravelReceipt) -> some View {
     HStack(spacing: 14) {
-      Image(ticket.scene.rawValue)
-        .resizable().scaledToFill()
-        .frame(width: 70, height: 90, alignment: .bottom)
+      SceneStrip(scene: ticket.scene)
+        .frame(width: 70, height: 90)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 6) {

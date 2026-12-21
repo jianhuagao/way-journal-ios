@@ -30,6 +30,39 @@ enum RoadScene: String, CaseIterable, Sendable {
     }
   }
 
+  // A monthly print also gives regular commuters a second scene without
+  // depending on list position, filters or the day the ticket is opened.
+  static func monthlyPrint(_ month: Int) -> Self {
+    switch month {
+    case 1, 2: return .snow
+    case 3, 4: return .sakura
+    case 5, 6: return .bamboo
+    case 7: return .lavender
+    case 8: return .coast
+    case 9: return .dunes
+    case 10, 11: return .pass
+    default: return .aurora
+    }
+  }
+
+  static func entry(for iso: String?, calendar: Calendar = .current) -> Self {
+    guard let iso, let date = ISODate.parse(iso) else { return .coast }
+    return entry(at: date, calendar: calendar)
+  }
+
+  static func entry(at date: Date, calendar: Calendar = .current) -> Self {
+    let scene = cover(at: date, calendar: calendar)
+    let day = calendar.component(.day, from: date)
+    let month = calendar.component(.month, from: date)
+    switch scene {
+    case .moon where !day.isMultiple(of: 2):
+      return month == 12 || month <= 2 ? .aurora : .dunes
+    case .dawn, .coast:
+      return day.isMultiple(of: 2) ? monthlyPrint(month) : scene
+    default: return scene
+    }
+  }
+
   static func cover(at date: Date, calendar: Calendar = .current) -> Self {
     let hour = calendar.component(.hour, from: date)
     let month = calendar.component(.month, from: date)
@@ -96,8 +129,7 @@ struct TicketBook {
     var byYear = [String: [TripRecord]]()
     for (index, trip) in driving.enumerated() {
       let date = ISODate.parse(trip.date)
-      let scene: RoadScene = trip.distance >= 100 ? .pass :
-        date.map { RoadScene.cover(at: $0, calendar: calendar) } ?? .coast
+      let scene = date.map { RoadScene.entry(at: $0, calendar: calendar) } ?? .coast
       let prior = distance
       distance += trip.distance
       let milestone = floor(distance / 1000) > floor(prior / 1000)
@@ -124,21 +156,25 @@ struct TicketBook {
     for i in trips.indices { trips[i].vehicleName = data.settings.carName }
     guard includePeriods else { return }
     for key in byMonth.keys.sorted(by: >) {
-      guard let records = byMonth[key], let last = records.last else { continue }
+      guard let records = byMonth[key], let last = records.last,
+            let date = ISODate.parse(last.date) else { continue }
       let longest = records.map(\.distance).max() ?? 0
       months.append(TravelReceipt(
-        id: "month-" + key, vehicleName: data.settings.carName, edition: .month, serial: key, scene: .coast,
+        id: "month-" + key, vehicleName: data.settings.carName, edition: .month, serial: key,
+        scene: .monthlyPrint(calendar.component(.month, from: date)),
         stamp: .monthly, stats: Statistics.tripStats(records), last: last,
         highlights: [("最长一程", Format.kilometers(longest))]))
     }
     for key in byYear.keys.sorted(by: >) {
-      guard let records = byYear[key], let last = records.last else { continue }
+      guard let records = byYear[key], let last = records.last,
+            let longest = records.max(by: { $0.distance < $1.distance }) else { continue }
       let entries = months.reversed().filter { $0.serial.hasPrefix(key + ".") }.map {
         (String($0.serial.suffix(2)) + " 月",
          Format.kilometers($0.stats.distance) + " · " + Format.money($0.stats.cost))
       }
       years.append(TravelReceipt(
-        id: "year-" + key, vehicleName: data.settings.carName, edition: .year, serial: key, scene: .pass,
+        id: "year-" + key, vehicleName: data.settings.carName, edition: .year, serial: key,
+        scene: .entry(for: longest.date, calendar: calendar),
         stamp: .annual, stats: Statistics.tripStats(records), last: last,
         highlights: entries))
     }

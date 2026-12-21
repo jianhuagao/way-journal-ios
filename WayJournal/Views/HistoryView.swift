@@ -3,7 +3,10 @@ import SwiftUI
 struct HistoryView: View {
   @Environment(\.journalBottomClearance) private var barClearance
   @Environment(JournalStore.self) private var journal
+  @Environment(\.colorScheme) private var colorScheme
   @Binding var selectedTab: AppTab
+
+  private var controlInk: Color { colorScheme == .dark ? .white : .journalInk }
 
   private enum Segment: String, CaseIterable {
     case book
@@ -211,7 +214,10 @@ struct HistoryView: View {
         } label: {
           Label(segment == .fuels ? "新增加油" : "新增行程", systemImage: "plus")
         }.labelStyle(.iconOnly)
-      }.buttonStyle(.glass)
+      }
+      .buttonStyle(.glass)
+      .foregroundStyle(controlInk)
+      .tint(controlInk)
       Picker("记录类型", selection: $segment.animation(Design.snappySpring(reduceMotion: reduceMotion))) {
         ForEach(Segment.allCases, id: \.self) { option in
           Text(option.label).tag(option)
@@ -287,7 +293,7 @@ struct HistoryView: View {
   private func volumeCover(_ volume: TravelReceipt) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text("VOL. " + volume.serial + "    /    年度行车纪念册   ↗")
-        .font(.caption.monospaced().bold())
+        .font(.caption.bold())
       VehicleSignature(name: data.settings.carName, size: 31)
       Spacer()
       Text(Format.kilometers(volume.stats.distance))
@@ -313,11 +319,11 @@ struct HistoryView: View {
         if !folded.insert(key).inserted { folded.remove(key) }
       } label: {
         Label(monthLabel(key), systemImage: folded.contains(key) ? "chevron.right" : "chevron.down")
-          .font(.system(.headline, design: .serif)).backgroundText()
+          .font(.headline).backgroundText()
       }.buttonStyle(.plain)
       Spacer()
       if let monthly {
-        Button("月票", systemImage: "ticket") { receipt = monthly }.buttonStyle(.glass)
+        Button("月票", systemImage: "ticket") { receipt = monthly }.buttonStyle(.glass).tint(controlInk)
       }
     }.padding(.top, 4)
   }
@@ -333,8 +339,7 @@ struct HistoryView: View {
     let trip = ticket.last
     return Button { receipt = ticket } label: {
       HStack(spacing: 12) {
-        Image(ticket.scene.rawValue).resizable().scaledToFill()
-          .frame(width: 62, height: 86, alignment: .bottom).clipped().allowsHitTesting(false)
+        SceneStrip(scene: ticket.scene).frame(width: 62, height: 86)
         VStack(alignment: .leading, spacing: 6) {
           Text(Format.dateTime(isoString: trip.date)).font(.caption.monospacedDigit())
           Text(Format.kilometers(trip.distance) + " · " + Format.money(trip.cost))
@@ -410,11 +415,6 @@ struct HistoryView: View {
     }
   }
 
-  private func scene(for iso: String?) -> RoadScene {
-    guard let iso, let date = ISODate.parse(iso) else { return .coast }
-    return .cover(at: date)
-  }
-
   private func entryHeading(date: String, value: String, latest: Bool) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(Format.dateTime(isoString: date))
@@ -443,7 +443,7 @@ struct HistoryView: View {
       let anomalies = Statistics.consumptionAnomalyTexts(
         trips: Statistics.visibleTrips(data))
       let stats = Statistics.tripStats(trips.filter { !isBaseline($0) })
-      JournalCover(scene: scene(for: trips.first?.date), title: data.settings.carName,
+      JournalCover(scene: .entry(for: trips.first?.date), title: data.settings.carName,
                    chapter: "行程记录  /  \(stats.count) 次",
                    detail: Format.kilometers(stats.distance) + "  ·  行驶油费 " + Format.money(stats.cost))
       ForEach(
@@ -561,7 +561,7 @@ struct HistoryView: View {
     let isExpanded = expandedIDs.contains(trip.id)
     return VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .top, spacing: 12) {
-        SceneStrip(scene: trip.distance >= 100 ? .pass : scene(for: trip.date))
+        SceneStrip(scene: .entry(for: trip.date))
           .frame(width: 55, height: 68)
           .clipShape(RoundedRectangle(cornerRadius: 5))
         entryHeading(date: trip.date, value: Format.kilometers(trip.distance), latest: isLatest)
@@ -615,9 +615,14 @@ struct HistoryView: View {
           Button {
             receipt = TicketBook(data: data, includePeriods: false).trips.first { $0.id == trip.id }
           } label: {
-            Label("小票", systemImage: "doc.text").fixedSize()
+            Image(systemName: "doc.text")
+              .font(.title3)
+              .frame(width: 44, height: 44)
+              .contentShape(Circle())
           }
-          .buttonStyle(.glass)
+          .buttonStyle(.plain)
+          .glassEffect(.regular.interactive(), in: .circle)
+          .accessibilityLabel("查看小票")
         }
       }
     }
@@ -644,7 +649,7 @@ struct HistoryView: View {
         records: sortedFuel)
       let liters = records.reduce(0.0) { $0 + $1.fuelAdded }
       let total = records.reduce(0.0) { $0 + $1.totalCost }
-      JournalCover(scene: scene(for: records.first?.date), title: data.settings.carName,
+      JournalCover(scene: .entry(for: records.first?.date), title: data.settings.carName,
                    chapter: "加油记录  /  \(records.count) 笔",
                    detail: Format.fuel(liters) + "  ·  合计 " + Format.money(total))
       ForEach(
@@ -715,7 +720,7 @@ struct HistoryView: View {
       }
 
       if !record.station.isEmpty {
-        Text(record.station).font(.system(.headline, design: .serif))
+        Text(record.station).font(.headline)
       }
       Divider()
       Text(Format.fuel(record.fuelAdded) + "   ×   " + Format.fuelPrice(record.pricePerLiter))
