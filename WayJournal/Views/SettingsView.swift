@@ -194,11 +194,12 @@ struct SettingsView: View {
         columns: [GridItem(.adaptive(minimum: 150), spacing: 12)],
         spacing: 12
       ) {
+        let pickerTitle = background.hasImage ? "更换背景图" : "选择背景图"
         PhotosPicker(
           selection: $backgroundPickerItem, matching: .images
         ) {
           Label(
-            background.hasImage ? "更换背景图" : "选择背景图",
+            pickerTitle,
             systemImage: "photo.badge.plus"
           )
           .font(.subheadline.weight(.medium))

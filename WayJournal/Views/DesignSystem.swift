@@ -459,8 +459,9 @@ struct VehicleSignature: View {
   var body: some View {
     name.reduce(Text("")) { text, character in
       let latin = character.isASCII
-      return text + Text(String(character)).font(.custom(
+      let glyph = Text(String(character)).font(.custom(
         latin ? "Baskerville-Italic" : "Songti SC", size: latin ? size : size * 0.84))
+      return Text("\(text)\(glyph)")
     }
     .lineLimit(2).minimumScaleFactor(0.56)
     .accessibilityLabel(name)

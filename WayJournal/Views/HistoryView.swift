@@ -321,6 +321,7 @@ struct HistoryView: View {
     }.padding(.top, 4)
   }
 
+  @ViewBuilder
   private func tripMenu(_ trip: TripRecord) -> some View {
     Button("编辑行程", systemImage: "pencil") { tripBeingEdited = trip }
     Button("修改时间", systemImage: "clock") { beginDateEdit(trip: trip) }
