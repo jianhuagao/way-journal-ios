@@ -29,7 +29,7 @@ struct ContentView: View {
       ) {
         RecordView()
       }
-      Tab("流水", systemImage: "clock", value: AppTab.history) {
+      Tab("手册", systemImage: "book", value: AppTab.history) {
         HistoryView(selectedTab: $selectedTab)
       }
       Tab("设置", systemImage: "gearshape", value: AppTab.settings) {

@@ -24,8 +24,9 @@ struct SettingsView: View {
   @State private var importError: String?
   @State private var shareURL: URL?
   @State private var backgroundPickerItem: PhotosPickerItem?
-  @State private var isSyncFolderPresented = false
-  @State private var syncPickerMode: SyncFilePicker.Mode = .create
+  @State private var syncRequest: SyncFilePicker.Request?
+  @State private var pending: SyncStore.Preview?
+  @State private var pickedURL: URL?
 
   private var data: WayJournalData { journal.data }
 
@@ -406,7 +407,7 @@ struct SettingsView: View {
     VStack(alignment: .leading, spacing: 14) {
       SectionTitle(title: "iCloud 同步", systemImage: "icloud")
       Text(
-        "同步通过 iCloud Drive 里的一个文件完成：第一台设备点「创建同步文件」存到 iCloud Drive，其他设备点「选择已有同步文件」选同一个文件。之后本地每次保存自动写出，打开 App 自动检查更新；两边都改过时按车辆合并、取较新的一份。删除车辆不会同步到其他设备。"
+        "同步通过 iCloud Drive 里的一个文件完成：第一台设备点「创建同步文件」存到 iCloud Drive，其他设备点「选择已有同步文件」选同一个文件。之后本地每次保存自动写出，打开 App 自动检查更新；按行程和加油记录合并，冲突时暂停写入。删除车辆不会同步到其他设备。"
       )
       .font(.subheadline)
       .foregroundStyle(.secondary)
@@ -423,14 +424,14 @@ struct SettingsView: View {
         actionButton(
           title: "创建同步文件", systemImage: "icloud.and.arrow.up"
         ) {
-          syncPickerMode = .create
-          isSyncFolderPresented = true
+          if let url = sync.makeExportFile(store: journal.store) {
+            syncRequest = .create(url)
+          } else { journal.showNotice("无法生成同步文件。") }
         }
         actionButton(
           title: "选择已有同步文件", systemImage: "icloud.and.arrow.down"
         ) {
-          syncPickerMode = .pick
-          isSyncFolderPresented = true
+          syncRequest = .pick
         }
         if sync.isEnabled {
           actionButton(
@@ -447,21 +448,24 @@ struct SettingsView: View {
     }
     .padding(20)
     .cardSurface()
-    .sheet(isPresented: $isSyncFolderPresented) {
-      SyncFilePicker(
-        mode: syncPickerMode,
-        exportURL: syncPickerMode == .create
-          ? sync.makeExportFile(store: journal.store) : nil
-      ) { url in
-        isSyncFolderPresented = false
-        guard let url else { return }
-        if sync.enable(fileURL: url) {
-          journal.showNotice("同步已开启。")
-        } else {
-          journal.showNotice("无法使用所选文件，请重新选择。")
-        }
-      }
-      .ignoresSafeArea()
+    .sheet(item: $syncRequest, onDismiss: {
+      guard let url = pickedURL else { return }
+      pickedURL = nil
+      pending = sync.inspect(url)
+    }) { request in
+      SyncFilePicker(request: request) { url in
+        pickedURL = url
+        syncRequest = nil
+      }.ignoresSafeArea()
+    }
+    .alert("确认连接同步文件", isPresented: Binding(
+      get: { pending != nil }, set: { if !$0 { pending = nil } }
+    ), presenting: pending) { preview in
+      Button("连接并合并") { sync.connect(preview) }
+      Button("取消", role: .cancel) {}
+    } message: { preview in
+      let cars = preview.file.store.vehicles
+      Text("\(preview.url.lastPathComponent)\n\(cars.count) 辆车 · \(cars.reduce(0) { $0 + $1.trips.count }) 条行程记录\n合并会更新本机和所选文件。")
     }
   }
 
@@ -902,13 +906,18 @@ private struct SourceDataSheet: View {
 /// sync binds to a single file: created via the save picker on the
 /// first device, picked via the open picker on the others.
 private struct SyncFilePicker: UIViewControllerRepresentable {
-  enum Mode {
-    case create
+  enum Request: Identifiable {
+    case create(URL)
     case pick
+    var id: String {
+      switch self {
+      case .create: "create"
+      case .pick: "open"
+      }
+    }
   }
 
-  var mode: Mode
-  var exportURL: URL?
+  let request: Request
   var onPick: (URL?) -> Void
 
   func makeCoordinator() -> Coordinator {
@@ -919,13 +928,13 @@ private struct SyncFilePicker: UIViewControllerRepresentable {
     -> UIDocumentPickerViewController
   {
     let picker: UIDocumentPickerViewController
-    switch mode {
-    case .create:
+    switch request {
+    case .create(let exportURL):
       picker = UIDocumentPickerViewController(
-        forExporting: exportURL.map { [$0] } ?? [], asCopy: false)
+        forExporting: [exportURL], asCopy: false)
     case .pick:
       picker = UIDocumentPickerViewController(
-        forOpeningContentTypes: [.json], asCopy: false)
+        forOpeningContentTypes: [.data], asCopy: false)
     }
     picker.delegate = context.coordinator
     picker.allowsMultipleSelection = false

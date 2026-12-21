@@ -5,11 +5,13 @@ struct HistoryView: View {
   @Binding var selectedTab: AppTab
 
   private enum Segment: String, CaseIterable {
+    case book
     case trips
     case fuels
 
     var label: String {
       switch self {
+      case .book: "行程手册"
       case .trips: "行程记录"
       case .fuels: "加油记录"
       }
@@ -18,7 +20,8 @@ struct HistoryView: View {
 
   @State private var receipt: TravelReceipt?
   @State private var showAlbum = false
-  @State private var segment: Segment = .trips
+  @State private var segment: Segment = .book
+  @State private var folded = Set<String>()
   @State private var expandedIDs: Set<String> = []
   @State private var tripPendingDelete: TripRecord?
   @State private var fuelPendingDelete: FuelRecord?
@@ -129,14 +132,17 @@ struct HistoryView: View {
         filterBar
           .padding(.horizontal, 16)
 
-        if segment == .trips {
+        if segment == .book {
+          handbook
+        } else if segment == .trips {
           tripList
         } else {
           fuelList
         }
       }
       .journalBackground()
-      .navigationTitle("流水")
+      .navigationTitle("行程手册")
+      .navigationBarTitleDisplayMode(.inline)
       .sheet(isPresented: $showAlbum) { ReceiptAlbum() }
       .fullScreenCover(item: $receipt) { ReceiptView(ticket: $0) }
       .toolbar {
@@ -207,6 +213,168 @@ struct HistoryView: View {
         DateEditSheet(target: target)
       }
     }
+  }
+
+  private enum Entry: Identifiable {
+    case drive(TripRecord)
+    case fill(FuelRecord)
+    var id: String {
+      switch self {
+      case .drive(let trip): "drive-" + trip.id
+      case .fill(let fill): "fill-" + fill.id
+      }
+    }
+    var date: String {
+      switch self {
+      case .drive(let trip): trip.date
+      case .fill(let fill): fill.date
+      }
+    }
+    var month: String { String(Format.dateOnly(isoString: date).prefix(7)) }
+  }
+
+  private var handbook: some View {
+    let book = TicketBook(data: data)
+    let tickets = Dictionary(book.trips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let fills = Dictionary(grouping: data.fuelRecords, by: { $0.relatedTripID })
+    let trips = filteredTrips
+    let ids = Set(trips.map(\.id))
+    let items = trips.map(Entry.drive) + filteredFuel.filter { !ids.contains($0.relatedTripID ?? "") }.map(Entry.fill)
+    let chapters = Dictionary(grouping: items, by: \.month)
+    let volumes = Dictionary(grouping: chapters.keys, by: { String($0.prefix(4)) })
+    let warnings = Statistics.consumptionAnomalyTexts(trips: Statistics.visibleTrips(data))
+    let prices = Statistics.fuelPriceAnomalyTexts(records: data.fuelRecords)
+    return ScrollView {
+      LazyVStack(alignment: .leading, spacing: 14) {
+        if items.isEmpty {
+          if data.trips.isEmpty && data.fuelRecords.isEmpty {
+            ContentUnavailableView("手册还没有翻开", systemImage: "book", description: Text("记录初始里程，写下第一页。"))
+          } else { noResultsView }
+        }
+        ForEach(volumes.keys.sorted(by: >), id: \.self) { year in
+          if let volume = book.years.first(where: { $0.serial == year }) {
+            Button { receipt = volume } label: {
+              volumeCover(volume)
+            }.buttonStyle(PressableButtonStyle())
+          }
+          ForEach((volumes[year] ?? []).sorted(by: >), id: \.self) { key in
+            let monthly = book.months.first { $0.serial == key.replacingOccurrences(of: "-", with: ".") }
+            chapterHeader(key, monthly)
+            if !folded.contains(key) {
+              ForEach((chapters[key] ?? []).sorted { ISODate.timeInterval($0.date) > ISODate.timeInterval($1.date) }) { entry in
+                switch entry {
+                case .drive(let trip):
+                  if let ticket = tickets[trip.id] {
+                    driveStub(ticket, fills: fills[trip.id] ?? [], warning: warnings[trip.id])
+                  } else {
+                    tripRow(trip, anomaly: warnings[trip.id])
+                      .contextMenu { tripMenu(trip) }
+                  }
+                case .fill(let fill):
+                  fuelStub(fill, warning: prices[fill.id])
+                }
+              }
+            }
+          }
+        }
+      }
+      .frame(maxWidth: 650)
+      .padding(.horizontal, 16).padding(.bottom, 30)
+      .frame(maxWidth: .infinity)
+    }.scrollDismissesKeyboard(.interactively)
+  }
+
+  private func volumeCover(_ volume: TravelReceipt) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("VOL. " + volume.serial + "    /    年度行车纪念册   ↗")
+        .font(.caption.monospaced().bold())
+      VehicleSignature(name: data.settings.carName, size: 31)
+      Spacer()
+      Text(Format.kilometers(volume.stats.distance))
+        .font(.system(.title, design: .serif, weight: .medium))
+      Text("全年已记录 \(volume.stats.count) 次行驶 · " + Format.money(volume.stats.cost))
+        .font(.footnote)
+    }
+    .foregroundStyle(Color.white)
+    .padding(21).frame(maxWidth: .infinity, minHeight: 192, alignment: .leading)
+    .background {
+      Image(volume.scene.rawValue).resizable().scaledToFill()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(LinearGradient(colors: [.black.opacity(0.76), .clear], startPoint: .leading, endPoint: .trailing))
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 21))
+    .multilineTextAlignment(.leading)
+  }
+
+  private func chapterHeader(_ key: String, _ monthly: TravelReceipt?) -> some View {
+    HStack {
+      Button {
+        if !folded.insert(key).inserted { folded.remove(key) }
+      } label: {
+        Label(monthLabel(key), systemImage: folded.contains(key) ? "chevron.right" : "chevron.down")
+          .font(.system(.headline, design: .serif)).backgroundText()
+      }.buttonStyle(.plain)
+      Spacer()
+      if let monthly {
+        Button("月票", systemImage: "ticket") { receipt = monthly }.buttonStyle(.glass)
+      }
+    }.padding(.top, 4)
+  }
+
+  private func tripMenu(_ trip: TripRecord) -> some View {
+    Button("编辑行程", systemImage: "pencil") { tripBeingEdited = trip }
+    Button("修改时间", systemImage: "clock") { beginDateEdit(trip: trip) }
+    Button("删除行程", systemImage: "trash", role: .destructive) { requestDeleteTrip(trip) }
+  }
+
+  private func driveStub(_ ticket: TravelReceipt, fills: [FuelRecord], warning: String?) -> some View {
+    let trip = ticket.last
+    return Button { receipt = ticket } label: {
+      HStack(spacing: 12) {
+        Image(ticket.scene.rawValue).resizable().scaledToFill()
+          .frame(width: 62, height: 86, alignment: .bottom).clipped()
+        VStack(alignment: .leading, spacing: 6) {
+          Text(Format.dateTime(isoString: trip.date)).font(.caption.monospacedDigit())
+          Text(Format.kilometers(trip.distance) + " · " + Format.money(trip.cost))
+            .font(.system(.headline, design: .serif))
+          Text(trip.note.isEmpty ? ticket.caption + "   № " + ticket.serial : trip.note)
+            .font(.footnote).lineLimit(2)
+          ForEach(fills) { fill in
+            Label(Format.fuel(fill.fuelAdded) + " · " + Format.money(fill.totalCost), systemImage: "fuelpump")
+              .font(.caption)
+          }
+          if let warning { Text(warning).font(.caption.bold()) }
+        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right").font(.caption)
+      }
+      .padding(12).multilineTextAlignment(.leading)
+      .foregroundStyle(Color.journalInk)
+      .background(Color(red: 1, green: 0.976, blue: 0.90))
+      .clipShape(TornPaper())
+      .shadow(color: .black.opacity(0.09), radius: 3, y: 3)
+    }.buttonStyle(PressableButtonStyle())
+      .contextMenu { tripMenu(trip) }
+  }
+
+  private func fuelStub(_ fill: FuelRecord, warning: String?) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Label(Format.dateTime(isoString: fill.date) + " · " + (fill.station.isEmpty ? "加油" : fill.station),
+            systemImage: "fuelpump").font(.footnote)
+      Text(Format.fuel(fill.fuelAdded) + " × " + Format.fuelPrice(fill.pricePerLiter) + "   " + Format.money(fill.totalCost))
+        .font(.system(.body, design: .serif))
+      if let warning { Text(warning).font(.caption.bold()) }
+    }.padding(.leading, 15).padding(.vertical, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .overlay(alignment: .leading) { Capsule().fill(Color.orange).frame(width: 3) }
+      .backgroundText()
+      .contextMenu {
+        if fill.relatedTripID == nil {
+          Button("编辑加油") { fuelBeingEdited = fill }
+          Button("修改时间") { beginDateEdit(record: fill) }
+          Button("删除加油", role: .destructive) { requestDeleteFuel(fill) }
+        }
+      }
   }
 
   private var filterBar: some View {

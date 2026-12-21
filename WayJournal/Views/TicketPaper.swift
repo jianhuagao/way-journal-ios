@@ -14,8 +14,7 @@ struct TicketPaper: View {
   var body: some View {
     VStack(spacing: 10) {
       VStack(spacing: 3) {
-        Text("Way Journal")
-          .font(.custom("Baskerville-Italic", size: 35, relativeTo: .largeTitle))
+        VehicleSignature(name: ticket.vehicleName, size: 35)
         Text(ticket.title).tracking(5).font(.system(.subheadline, design: .serif))
       }
       rule
@@ -69,17 +68,7 @@ struct TicketPaper: View {
     .foregroundStyle(ink)
     .padding(.horizontal, 21)
     .padding(.vertical, 25)
-    .background {
-      Color(red: 1.0, green: 0.975, blue: 0.91)
-        .overlay {
-          GeometryReader { geo in
-            // The empty sky of the print supplies a continuous paper grain.
-            Image("Coast").resizable()
-              .frame(width: geo.size.width, height: geo.size.height * 2.7)
-              .saturation(0.3).opacity(0.32)
-          }.clipped()
-        }
-    }
+    .background { PaperStock() }
     .clipShape(TornPaper())
     .environment(\.colorScheme, .light)
   }
@@ -124,8 +113,8 @@ struct TicketPaper: View {
     .clipped()
     .overlay(alignment: .bottomTrailing) {
       Postmark(ticket: ticket)
-        .offset(x: 9, y: 6)
-        .rotationEffect(.degrees(-12))
+        .offset(x: -12, y: 6)
+        .rotationEffect(.degrees(-9))
         .scaleEffect(stamped ? 1 : 1.7)
         .opacity(stamped ? 1 : 0)
     }
@@ -153,21 +142,52 @@ struct TicketPaper: View {
   }
 }
 
-private struct TornPaper: Shape {
+private struct PaperStock: View {
+  var body: some View {
+    LinearGradient(colors: [
+      Color(red: 0.94, green: 0.885, blue: 0.77),
+      Color(red: 1, green: 0.978, blue: 0.91),
+      Color(red: 0.986, green: 0.95, blue: 0.87),
+      Color(red: 1, green: 0.976, blue: 0.91)
+    ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    .overlay {
+      Canvas { context, size in
+        var state: UInt64 = 1681
+        func next() -> CGFloat {
+          state = state &* 6364136223846793005 &+ 1
+          return CGFloat(state >> 32) / 4294967296
+        }
+        var fibers = Path()
+        for _ in 0..<Int(size.width * size.height / 9) {
+          let p = CGPoint(x: size.width * next(), y: size.height * next())
+          fibers.move(to: p)
+          fibers.addLine(to: CGPoint(x: p.x + next() * 2, y: p.y + next() - 0.5))
+        }
+        context.stroke(fibers, with: .color(.brown.opacity(0.22)), lineWidth: 0.4)
+      }
+    }
+    .overlay(alignment: .bottom) {
+      LinearGradient(colors: [.clear, .brown.opacity(0.07), .white.opacity(0.35)],
+                     startPoint: .top, endPoint: .bottom).frame(height: 25)
+    }
+  }
+}
+
+struct TornPaper: Shape {
   func path(in rect: CGRect) -> Path {
-    let count = max(1, Int(rect.width / 9))
+    let count = max(1, Int(rect.width / 7))
     let step = rect.width / CGFloat(count)
     var path = Path()
     path.move(to: .zero)
     for i in 0..<count {
       let x = CGFloat(i) * step
-      path.addLine(to: CGPoint(x: x + step / 2, y: 4))
+      path.addLine(to: CGPoint(x: x + step / 2, y: 3.4 + 0.6 * sin(x)))
       path.addLine(to: CGPoint(x: x + step, y: 0))
     }
     for i in (1...count).reversed() {
       let x = CGFloat(i) * step
       path.addLine(to: CGPoint(x: x, y: rect.height))
-      path.addLine(to: CGPoint(x: x - step / 2, y: rect.height - 4))
+      path.addLine(to: CGPoint(x: x - step / 2, y: rect.height - 3.7 + cos(x)))
     }
     path.addLine(to: CGPoint(x: 0, y: rect.height))
     path.closeSubpath()
@@ -199,7 +219,17 @@ private struct Postmark: View {
       Text(ticket.caption).font(.system(size: 8, weight: .bold, design: .serif))
     }
     .frame(width: 58, height: 58)
-    .overlay(Circle().stroke(lineWidth: 1.6))
+    .overlay(alignment: .trailing) {
+      Path { path in
+        for line in 0..<4 {
+          let y = CGFloat(line * 5 + 20)
+          path.move(to: CGPoint(x: 57, y: y))
+          path.addCurve(to: CGPoint(x: 98, y: y), control1: CGPoint(x: 72, y: y - 9),
+                        control2: CGPoint(x: 80, y: y + 8))
+        }
+      }.stroke(lineWidth: 1.2)
+    }
+    .overlay(Circle().stroke(style: StrokeStyle(lineWidth: 1.6, dash: [58, 1, 12, 0.7])))
     .overlay(Circle().inset(by: 4).stroke(lineWidth: 0.7))
     .background(Color(red: 1, green: 0.96, blue: 0.85).opacity(0.94), in: Circle())
     .foregroundStyle(ticket.stamp == .best ? Color(red: 0.04, green: 0.4, blue: 0.26) :

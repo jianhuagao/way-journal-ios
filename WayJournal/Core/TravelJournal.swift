@@ -31,6 +31,7 @@ struct TravelReceipt: Identifiable, Sendable {
   enum Stamp: Sendable { case scenic, best, milestone, monthly, annual }
 
   let id: String
+  var vehicleName: String = ""
   let edition: Edition
   let serial: String
   let scene: RoadScene
@@ -98,12 +99,13 @@ struct TicketBook {
       }
     }
     trips.reverse()
+    for i in trips.indices { trips[i].vehicleName = data.settings.carName }
     guard includePeriods else { return }
     for key in byMonth.keys.sorted(by: >) {
       guard let records = byMonth[key], let last = records.last else { continue }
       let longest = records.map(\.distance).max() ?? 0
       months.append(TravelReceipt(
-        id: "month-" + key, edition: .month, serial: key, scene: .coast,
+        id: "month-" + key, vehicleName: data.settings.carName, edition: .month, serial: key, scene: .coast,
         stamp: .monthly, stats: Statistics.tripStats(records), last: last,
         highlights: [("最长一程", Format.kilometers(longest))]))
     }
@@ -114,7 +116,7 @@ struct TicketBook {
          Format.kilometers($0.stats.distance) + " · " + Format.money($0.stats.cost))
       }
       years.append(TravelReceipt(
-        id: "year-" + key, edition: .year, serial: key, scene: .pass,
+        id: "year-" + key, vehicleName: data.settings.carName, edition: .year, serial: key, scene: .pass,
         stamp: .annual, stats: Statistics.tripStats(records), last: last,
         highlights: entries))
     }

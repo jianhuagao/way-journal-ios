@@ -452,3 +452,17 @@ struct RoadArtwork: View {
     }
   }
 }
+
+struct VehicleSignature: View {
+  let name: String
+  let size: CGFloat
+  var body: some View {
+    name.reduce(Text("")) { text, character in
+      let latin = character.isASCII
+      return text + Text(String(character)).font(.custom(
+        latin ? "Baskerville-Italic" : "Songti SC", size: latin ? size : size * 0.84))
+    }
+    .lineLimit(2).minimumScaleFactor(0.56)
+    .accessibilityLabel(name)
+  }
+}

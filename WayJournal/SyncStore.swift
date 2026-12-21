@@ -94,31 +94,59 @@ final class SyncStore {
 
   // MARK: Configuration
 
-  /// Remember the sync file itself (security-scoped bookmark) and
-  /// sync immediately. Picking a whole iCloud Drive folder does not
-  /// complete on sideloaded builds without iCloud entitlements, so
-  /// sync binds to one file the user creates or picks instead.
-  @discardableResult
-  func enable(fileURL: URL) -> Bool {
-    let accessing = fileURL.startAccessingSecurityScopedResource()
-    defer {
-      if accessing {
-        fileURL.stopAccessingSecurityScopedResource()
-      }
+  struct Preview: Identifiable {
+    let id = UUID()
+    let url: URL
+    let bytes: Data
+    let file: SyncEnvelope
+    let bookmark: Data
+  }
+
+  private var baseURL: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("way-journal-sync-base.json")
+  }
+
+  func inspect(_ url: URL) -> Preview? {
+    let access = url.startAccessingSecurityScopedResource()
+    defer { if access { url.stopAccessingSecurityScopedResource() } }
+    guard let mark = try? url.bookmarkData() else {
+      status = .failed("无法保存授权，请从 iCloud 云盘重新选择。")
+      return nil
     }
-    guard let bookmark = try? fileURL.bookmarkData() else {
-      status = .failed("无法保存同步文件的访问权限，请重新选择。")
-      return false
+    guard let (bytes, file) = readFile(url) else { return nil }
+    return Preview(url: url, bytes: bytes, file: file, bookmark: mark)
+  }
+
+  func connect(_ preview: Preview) {
+    debounceTask?.cancel()
+    if FileManager.default.fileExists(atPath: baseURL.path) {
+      do { try FileManager.default.removeItem(at: baseURL) }
+      catch { status = .failed("无法切换同步基线。"); return }
     }
-    bookmarkData = bookmark
-    folderName = fileURL.lastPathComponent
-    // Force a fresh comparison against whatever is in the folder;
-    // the merge rules make this safe for existing data on both
-    // sides.
+    bookmarkData = preview.bookmark
+    folderName = preview.url.lastPathComponent
     lastSyncedAt = nil
     persistDefaults()
-    syncNow()
-    return true
+    syncNow(expected: preview.bytes)
+  }
+
+  private func readFile(_ url: URL) -> (Data, SyncEnvelope)? {
+    if let info = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+       info.ubiquitousItemDownloadingStatus == .notDownloaded {
+      try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+      status = .waitingDownload
+      return nil
+    }
+    switch coordinatedRead(url) {
+    case .failure(let message): status = .failed(message); return nil
+    case .success(let bytes):
+      guard let file = SyncMerge.validatedFile(bytes) else {
+        status = .failed("请选择 way-journal-sync.json 同步文件，普通备份请用导入功能。")
+        return nil
+      }
+      return (bytes, file)
+    }
   }
 
   /// A temporary copy of the current sync envelope, handed to the
@@ -162,7 +190,7 @@ final class SyncStore {
     }
   }
 
-  func syncNow() {
+  func syncNow(expected: Data? = nil) {
     guard isEnabled, let journal else { return }
     if isSyncing {
       rerunRequested = true
@@ -188,84 +216,45 @@ final class SyncStore {
         fileURL.stopAccessingSecurityScopedResource()
       }
     }
-    let fileManager = FileManager.default
 
-    // iCloud placeholder present but content not downloaded yet:
-    // ask for the download and never write over it.
-    let placeholderURL = fileURL.deletingLastPathComponent()
-      .appendingPathComponent(".\(fileURL.lastPathComponent).icloud")
-    if !fileManager.fileExists(atPath: fileURL.path),
-      fileManager.fileExists(atPath: placeholderURL.path)
-    {
-      try? fileManager.startDownloadingUbiquitousItem(at: fileURL)
-      status = .waitingDownload
+    guard let (bytes, file) = readFile(fileURL) else { return }
+    guard expected == nil || expected == bytes else {
+      disable()
+      status = .failed("预览后文件已变化，请重新选择。")
       return
     }
-
-    var remote: SyncEnvelope?
-    if fileManager.fileExists(atPath: fileURL.path) {
-      switch coordinatedRead(fileURL) {
-      case .success(let data):
-        guard let envelope = SyncMerge.decode(data) else {
-          status = .failed("同步文件无法解析，未做任何覆盖。")
-          return
-        }
-        remote = envelope
-      case .failure(let message):
-        status = .failed(message)
-        return
+    let base = lastSyncedAt == nil ? nil :
+      (try? Data(contentsOf: baseURL)).flatMap { SyncMerge.validatedFile($0)?.store }
+    do {
+      let local = journal.store
+      var next = try SyncMerge.reconcile(local: local, remote: file.store, base: base)
+      if lastLocalModifiedAt == .distantPast && local.vehicles.count == 1 &&
+         local.activeVehicle.trips.isEmpty && local.activeVehicle.fuelRecords.isEmpty {
+        next = file.store
       }
-    }
-
-    let lastSynced = lastSyncedAt ?? .distantPast
-    let remoteModifiedAt =
-      remote.flatMap { ISODate.parse($0.modifiedAt) }
-      ?? .distantPast
-    let localChanged = lastLocalModifiedAt > lastSynced
-    let remoteChanged =
-      remote != nil && remoteModifiedAt > lastSynced
-    let now = Date()
-
-    if let remote, remoteChanged, !localChanged {
-      journal.applySyncedStore(remote.store)
-      lastSyncedAt = remoteModifiedAt
+      var snapshot = bytes
+      if next != file.store {
+        snapshot = try SyncMerge.encode(store: next, modifiedAt: Date(), deviceName: UIDevice.current.name)
+        try coordinatedWrite(snapshot, to: fileURL, expected: bytes)
+      }
+      if lastLocalModifiedAt != .distantPast &&
+         next.vehicles.contains(where: { $0.settings.id == local.activeVehicleID }) {
+        next.activeVehicleID = local.activeVehicleID
+      }
+      if next != local {
+        journal.applySyncedStore(next)
+        guard journal.saveError == nil else { status = .failed("本机保存失败，请重试。"); return }
+      }
+      try snapshot.write(to: baseURL, options: .atomic)
+      let now = Date()
+      lastSyncedAt = now
+      lastLocalModifiedAt = now
       status = .synced(now)
       persistDefaults()
-      return
-    }
-
-    if let remote, remoteChanged, localChanged {
-      let merged = SyncMerge.merge(
-        local: journal.store, localModifiedAt: lastLocalModifiedAt,
-        remote: remote.store, remoteModifiedAt: remoteModifiedAt)
-      journal.applySyncedStore(merged)
-      writeEnvelope(store: merged, modifiedAt: now, to: fileURL)
-      return
-    }
-
-    if remote == nil || localChanged {
-      writeEnvelope(store: journal.store, modifiedAt: now, to: fileURL)
-      return
-    }
-
-    status = .synced(now)
-  }
-
-  private func writeEnvelope(
-    store: WayJournalStore, modifiedAt: Date, to fileURL: URL
-  ) {
-    do {
-      let data = try SyncMerge.encode(
-        store: store, modifiedAt: modifiedAt,
-        deviceName: UIDevice.current.name)
-      try coordinatedWrite(data, to: fileURL)
-      lastSyncedAt = modifiedAt
-      lastLocalModifiedAt = modifiedAt
-      status = .synced(modifiedAt)
-      persistDefaults()
+    } catch is SyncMerge.Conflict {
+      status = .failed("记录冲突，已保留双方数据。请先导出备份，再核对冲突记录。")
     } catch {
-      status = .failed(
-        "写入同步文件失败（\(error.localizedDescription)），本地数据不受影响。")
+      status = .failed("合并或写入失败，请检查授权和文件版本。\(error.localizedDescription)")
     }
   }
 
@@ -297,7 +286,7 @@ final class SyncStore {
     return result
   }
 
-  private func coordinatedWrite(_ data: Data, to url: URL) throws {
+  private func coordinatedWrite(_ data: Data, to url: URL, expected: Data) throws {
     var writeError: Error?
     var coordinationError: NSError?
     let options: NSFileCoordinator.WritingOptions =
@@ -308,6 +297,7 @@ final class SyncStore {
       error: &coordinationError
     ) { coordinatedURL in
       do {
+        guard try Data(contentsOf: coordinatedURL) == expected else { throw SyncMerge.Conflict.divergent }
         try data.write(to: coordinatedURL, options: [.atomic])
       } catch {
         writeError = error

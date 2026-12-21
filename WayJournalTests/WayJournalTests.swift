@@ -630,3 +630,25 @@ import UIKit
   }
 }
 #endif
+
+@Test func threeWaySyncKeepsIndependentChangesAndDetectsConflict() throws {
+  let car = WayJournalData(settings: settings(), trips: [initialTrip], fuelRecords: [])
+  let base = WayJournalStore(activeVehicleID: car.settings.id, vehicles: [car])
+  var mine = base
+  var other = base
+  mine.vehicles[0].trips[0].note = "本机"
+  other.vehicles[0].settings.carName = "青山"
+  let merged = try SyncMerge.reconcile(local: mine, remote: other, base: base)
+  #expect(merged.activeVehicle.settings.carName == "青山")
+  #expect(merged.activeVehicle.trips.first?.note == "本机")
+  other.vehicles[0].trips[0].note = "另一台"
+  #expect(throws: SyncMerge.Conflict.self) {
+    try SyncMerge.reconcile(local: mine, remote: other, base: base)
+  }
+  other.vehicles[0].trips = []
+  let deleted = try SyncMerge.reconcile(local: base, remote: other, base: base)
+  #expect(deleted.activeVehicle.trips.isEmpty)
+  let bytes = try SyncMerge.encode(store: mine, modifiedAt: Date(), deviceName: nil)
+  #expect(SyncMerge.validatedFile(bytes)?.store == mine)
+  #expect(SyncMerge.validatedFile(try JSONEncoder().encode(mine)) == nil)
+}

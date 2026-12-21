@@ -109,3 +109,78 @@ enum SyncMerge {
     return rhsCount > lhsCount ? rhs : lhs
   }
 }
+
+extension SyncMerge {
+  enum Conflict: Error { case divergent }
+
+  // The last shared snapshot is the base. An ID missing on one side
+  // means deletion only when that ID existed at the last successful sync.
+  static func reconcile(local: WayJournalStore, remote: WayJournalStore,
+                        base: WayJournalStore?) throws -> WayJournalStore {
+    var result = remote
+    for mine in local.vehicles {
+      guard let i = result.vehicles.firstIndex(where: { $0.settings.id == mine.settings.id }) else {
+        result.vehicles.append(mine)
+        continue
+      }
+      let theirs = result.vehicles[i]
+      let old = base?.vehicles.first { $0.settings.id == mine.settings.id }
+      if mine == theirs || mine == old { continue }
+      if theirs == old { result.vehicles[i] = mine; continue }
+      var merged = newerVehicle(mine, theirs)
+      if let old {
+        merged.settings.carName = try resolve(mine.settings.carName, theirs.settings.carName, old.settings.carName)
+        merged.settings.initialSnapshot = try resolve(mine.settings.initialSnapshot, theirs.settings.initialSnapshot, old.settings.initialSnapshot)
+      } else if mine.settings.initialSnapshot != theirs.settings.initialSnapshot {
+        throw Conflict.divergent
+      }
+      guard mine.settings.tankCapacity == theirs.settings.tankCapacity else { throw Conflict.divergent }
+      merged.trips = try combine(mine.trips, theirs.trips, old?.trips ?? [])
+      merged.fuelRecords = try combine(mine.fuelRecords, theirs.fuelRecords, old?.fuelRecords ?? [])
+      let ids = Set(merged.trips.map(\.id))
+      guard merged.fuelRecords.allSatisfy({ $0.relatedTripID.map(ids.contains) ?? true }) else {
+        throw Conflict.divergent
+      }
+      let ordered = Recalculation.timelineTrips(merged)
+      if let first = ordered.first {
+        merged = try Recalculation.recalculate(data: merged, fromTripID: first.id)
+      }
+      result.vehicles[i] = merged
+    }
+    return result
+  }
+
+  private static func resolve<T: Equatable>(_ a: T, _ b: T, _ old: T) throws -> T {
+    if a == b || b == old { return a }
+    if a == old { return b }
+    throw Conflict.divergent
+  }
+
+  private static func combine<T: Identifiable & Equatable>(
+    _ mine: [T], _ theirs: [T], _ old: [T]
+  ) throws -> [T] {
+    func map(_ rows: [T]) throws -> [T.ID: T] {
+      var result: [T.ID: T] = [:]
+      for row in rows {
+        guard result.updateValue(row, forKey: row.id) == nil else { throw Conflict.divergent }
+      }
+      return result
+    }
+    let a = try map(mine), b = try map(theirs), c = try map(old)
+    let keys = theirs.map(\.id) + mine.map(\.id).filter { b[$0] == nil }
+    return try keys.compactMap { try resolve(a[$0], b[$0], c[$0]) }
+  }
+
+  static func validatedFile(_ bytes: Data) -> SyncEnvelope? {
+    guard let file = try? JSONDecoder().decode(SyncEnvelope.self, from: bytes),
+      file.version == SyncEnvelope.currentVersion, ISODate.parse(file.modifiedAt) != nil,
+      file.store.vehicles.contains(where: { $0.settings.id == file.store.activeVehicleID }),
+      Set(file.store.vehicles.map(\.settings.id)).count == file.store.vehicles.count,
+      file.store.vehicles.allSatisfy({ vehicle in
+        vehicle.settings.tankCapacity > 0 &&
+        Set(vehicle.trips.map(\.id)).count == vehicle.trips.count &&
+        Set(vehicle.fuelRecords.map(\.id)).count == vehicle.fuelRecords.count
+      }) else { return nil }
+    return file
+  }
+}

@@ -37,7 +37,8 @@ struct ReceiptView: View {
               Rectangle().frame(height: geometry.size.height * (revealed ? 1 : 0))
             }
           }
-          .shadow(color: .black.opacity(0.22), radius: 12, y: 8)
+          .shadow(color: .black.opacity(0.17), radius: 2, y: 2)
+          .shadow(color: .black.opacity(0.23), radius: 15, x: 3, y: 11)
           .rotationEffect(.degrees(reduceMotion ? 0 : Double(drag) / 40), anchor: .topLeading)
           .offset(y: reduceMotion ? 0 : drag)
           .opacity(torn ? 0 : 1)
@@ -54,7 +55,6 @@ struct ReceiptView: View {
         atTop = value
       }
       .simultaneousGesture(tearGesture)
-      .scrollClipDisabled()
       .zIndex(-1)
       VStack(spacing: 8) {
         Button {

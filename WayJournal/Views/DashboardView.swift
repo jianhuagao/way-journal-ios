@@ -29,8 +29,7 @@ struct DashboardView: View {
         ScrollView {
           VStack(alignment: .leading, spacing: 12) {
             HStack {
-              Text("Way Journal")
-                .font(.custom("Baskerville-Italic", size: 29, relativeTo: .title))
+              VehicleSignature(name: data.settings.carName, size: 30)
                 .foregroundStyle(ink)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .accessibilityAddTraits(.isHeader)
@@ -165,8 +164,11 @@ struct DashboardView: View {
       .padding(.horizontal, 8)
       .frame(maxWidth: .infinity, minHeight: 42)
     }
-    .buttonStyle(.glass)
-    .controlSize(.large)
+    .buttonStyle(.plain)
+    .padding(.horizontal, 14).padding(.vertical, 7)
+    .foregroundStyle(Color.white)
+    .glassEffect(.clear.tint(.black.opacity(0.32)).interactive(), in: .capsule)
+    .shadow(color: .black.opacity(0.16), radius: 9, y: 5)
   }
 
   private var vehicleMenu: some View {
@@ -194,7 +196,8 @@ struct DashboardView: View {
     } label: {
       Image(systemName: "car")
         .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.clear.interactive(), in: .circle)
+        .shadow(color: .black.opacity(0.12), radius: 5, y: 3)
     }
     .accessibilityLabel("切换车辆，当前 \(data.settings.carName)")
   }
